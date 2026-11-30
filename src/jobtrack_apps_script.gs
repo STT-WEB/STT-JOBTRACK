@@ -396,9 +396,39 @@ function doPost(e) {
 // ============================================================
 // DISPATCHER
 // ============================================================
+// ============================================================
+// ★ ตัวตนล่าสุด — อ่าน รหัส/ชื่อ/แผนก จาก Employee_List ตาม LINE ID ทุกครั้งที่สแกน
+//   ใช้ TextFinder ค้นเฉพาะคอลัมน์ D (LINE ID) → เร็ว ไม่อ่านทั้งแผ่น ไม่ทำให้ช้า
+//   แก้ปัญหา: เปลี่ยนรหัส/ย้ายแผนกใน Sheet แล้วเว็บยังขึ้นของเก่า (มือถือแช่ค่าไว้)
+// ============================================================
+function resolveEmpByLineId_(lineId) {
+  if (!lineId) return null;
+  try {
+    var sh = SpreadsheetApp.openById(DATA_SHEET_ID).getSheetByName(EMP_LIST_SHEET);
+    if (!sh) return null;
+    var last = sh.getLastRow();
+    if (last < 2) return null;
+    var cell = sh.getRange(2, 4, last - 1, 1)          // D2:D = คอลัมน์ LINE ID
+                 .createTextFinder(String(lineId))
+                 .matchEntireCell(true)
+                 .findNext();
+    if (!cell) return null;
+    var v = sh.getRange(cell.getRow(), 1, 1, 5).getValues()[0]; // A..E
+    return { empId:String(v[0]).trim(), empName:String(v[1]).trim(), empDept:String(v[2]).trim(), empRole:String(v[4]).trim() };
+  } catch (e) { return null; }
+}
+function applyLiveIdentity_(data) {
+  if (data && data.line_id) {
+    var e = resolveEmpByLineId_(data.line_id);
+    if (e && e.empId) { data.emp_id=e.empId; data.emp_name=e.empName||data.emp_name; data.emp_dept=e.empDept||data.emp_dept; }
+  }
+  return data;
+}
+
 function dispatch(data) {
   var action=String(data.action||'');
   Logger.log('dispatch: '+action);
+  if (data && data.line_id && (action==='CHECK_STATUS'||action==='CHECK_IN'||action==='CHECK_OUT'||action==='UPDATE_PROCESS')) data=applyLiveIdentity_(data);  // ★ ใช้ตัวตนล่าสุดเสมอ
   if (action==='PING')              return {ok:true,pong:true,ts:new Date().toISOString()};
   if (action==='GET_JOB_INFO')      return getJobInfo(data.job_id);
   if (action==='CHECK_STATUS')      return checkOpenJob(data.emp_id);
@@ -583,9 +613,37 @@ function doCheckOut(data) {
   try {
     var rcCal  = rcLoadCal_();
     var rcIsM  = String(empType).indexOf('รายเดือน') >= 0;
+
+    /* ★ เวลาต่อเนื่อง — จ๊อบนี้ต้องเริ่มนับต่อจากจุดที่จ๊อบก่อนหน้าของคนนี้จบ
+       เวลาที่หายไประหว่างจ๊อบ (ไปเบิกของ เข้าห้องน้ำ เดินข้ามไลน์) จะไม่หายอีก
+       ดูเฉพาะแถวของ "คนนี้ วันนี้" ที่ Check Out แล้ว และไม่ใช่รอบงานปัจจุบัน */
+    var rcMyEmp = String(data.emp_id || '').trim();
+    var rcMySid = String(values[targetRow - 1][COL.SESSION] || '').trim();
+    var rcSess  = {};
+    for (var rp = 1; rp < values.length; rp++) {
+      var pr = values[rp];
+      if (String(pr[COL.STATUS]).trim() !== 'Check Out') continue;
+      if (String(pr[COL.EMP_ID] || '').trim() !== rcMyEmp) continue;
+      if (rcKey_(pr[COL.DATE]) !== rcKey_(startDate)) continue;
+      var psid = String(pr[COL.SESSION] || '').trim() || ('row' + (rp + 1));
+      if (psid === rcMySid || rcSess[psid]) continue;
+      var pc = rcCalc_(pr[COL.TIME_IN], pr[COL.TIME_OUT], pr[COL.DATE], rcIsM, rcCal, false, pr[COL.DAY_TYPE]);
+      if (!pc.err) rcSess[psid] =
+        { key: psid, iM: pc.inMin, oM: pc.outMin, iRaw: pc.inRaw, oRaw: pc.outRaw };
+    }
+    var rcNow = rcCalc_(timeInStr, timeOut, startDate, rcIsM, rcCal, false, dayTypeVal);
+    var rcKeyNow = rcMySid || ('row' + targetRow);
+    var rcArr = [{ key: rcKeyNow, iM: rcNow.inMin, oM: rcNow.outMin,
+                   iRaw: rcNow.inRaw, oRaw: rcNow.outRaw }];
+    for (var pk in rcSess) rcArr.push(rcSess[pk]);
+    var rcPlan = rcNow.err ? {} : rcChainPlan_(rcArr);
+    var rcGp   = rcPlan[rcKeyNow] || null;
+
     for (var rq = 0; rq < n; rq++) {
       var rcRow = targetRow + rq;                    /* แถวเรียงติดกันแล้ว */
-      var rcR   = rcCalc_(timeInStr, timeOut, startDate, rcIsM, rcCal, false, dayTypeVal);
+      var rcR   = rcCalc_(timeInStr, timeOut, startDate, rcIsM, rcCal, false, dayTypeVal,
+                          rcGp ? rcGp.chainIn : null, rcGp ? rcGp.gap : 0);
+      if (rcGp && rcGp.overlap && rcGp.chainIn === null) rcR.overlapPrev = true;
       var rcSt  = rcStatus_(rcR, n, n, false, false);
       if (n > 1) rcSt.info.push('✓ หารให้แล้ว · งานนี้ลง ' + n + ' จ๊อบ');
       rcWriteRow_(sheet, rcRow, rcR, n, dayTypeVal, rcSt.bad.concat(rcSt.info).join('  |  '));

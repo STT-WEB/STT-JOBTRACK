@@ -28,7 +28,7 @@
  * ============================================================================
  */
 
-var AP_VER = 'apply v6.2 (2569-09-01)';
+var AP_VER = 'apply v6.3 (2569-09-01)';
 
 /* ตำแหน่งคอลัมน์ (1-based) */
 var AC_ = {
@@ -137,7 +137,7 @@ function runApply(opts) {
   var calMap = rcLoadCal_(), C = RC.C;
   var last = v.length, nR = last - 1;
   var block = [];
-  var S = { rows:0, flag:0, cross:0, err:0, split:0, collide:0 };
+  var S = { rows:0, flag:0, cross:0, err:0, split:0, collide:0, chain:0, gap:0 };
   var uCol = [];   /* ป้ายประเภทชั่วโมง คอลัมน์ U — คำนวณใหม่ทุกแถว */
 
   /* ★ นับจำนวนแถวจริงของแต่ละรอบ Check In (คอลัมน์ L = รหัสรอบงาน)
@@ -169,6 +169,41 @@ function runApply(opts) {
     return c;
   };
 
+  /* ★★ รอบวางแผน "เวลาต่อเนื่อง" — ต้องทำก่อนคำนวณจริง เพราะจ๊อบถัดไป
+     ต้องรู้ว่าจ๊อบก่อนหน้าจบตรงไหน แต่ละแถวจึงคิดเดี่ยว ๆ ไม่ได้อีกแล้ว
+       รอบที่ 1 (ตรงนี้) คิดทุกแถวแบบยังไม่ต่อเวลา เพื่อเก็บเวลาเข้า–ออกที่ปัดแล้ว
+       รอบที่ 2 (ลูปข้างล่าง) คิดใหม่อีกที คราวนี้ส่ง chainIn เข้าไปด้วย
+     เวลาออกไม่ขึ้นกับการต่อเวลา (ดึงเวลาเข้าให้เร็วขึ้นไม่แตะเวลาออก) สองรอบจึงพอ
+
+     จัดกลุ่มเป็น "คน + วัน" แล้วยุบแถวที่อยู่รอบงานเดียวกันให้เหลือรายการเดียว
+     เพราะหลาย Process ในรอบเดียวคือทำ "พร้อมกัน" ไม่ใช่ทำต่อกัน ห้ามเอามาต่อเวลา */
+  var dayOf = {}, planOf = {};
+  for (var p1 = 1; p1 < last; p1++) {
+    var rw = v[p1];
+    if (String(rw[C.STATUS]).trim() !== 'Check Out') continue;
+    var eK = String(rw[C.EMP] || '').trim(), dK = rcKey_(rw[C.DATE]);
+    if (!eK || !dK) continue;
+    var pre = rcCalc_(rw[C.IN], rw[C.OUT], rw[C.DATE],
+                      String(rw[C.TYPE] || '').indexOf('รายเดือน') >= 0,
+                      calMap, apTicked_(rw[AC_.TICK - 1]), rw[C.DAYTYPE]);
+    if (pre.err) continue;                       /* แถว ⛔ ไม่เอามาต่อเวลา ต้องแก้ก่อน */
+    var dayK  = eK + '|' + dK;
+    var sessK = String(rw[C.SESSION] || '').trim() || ('row' + p1);
+    if (!dayOf[dayK]) dayOf[dayK] = {};
+    /* รอบงานเดียวกัน = รายการเดียว (แถวคู่ Process มีเวลาเหมือนกันอยู่แล้ว) */
+    if (!dayOf[dayK][sessK]) dayOf[dayK][sessK] =
+      { key: sessK, iM: pre.inMin, oM: pre.outMin, iRaw: pre.inRaw, oRaw: pre.outRaw };
+  }
+  var apGapPlan_ = function (empId, dateVal, sessId) {
+    var dk = String(empId || '').trim() + '|' + rcKey_(dateVal);
+    if (planOf[dk] === undefined) {
+      var arr = [], m = dayOf[dk] || {};
+      for (var s in m) arr.push(m[s]);
+      planOf[dk] = rcChainPlan_(arr);
+    }
+    return planOf[dk][sessId] || null;
+  };
+
   for (var i = 1; i < last; i++) {
     var row = v[i];
     var tick = apTicked_(row[AC_.TICK - 1]);
@@ -192,32 +227,27 @@ function runApply(opts) {
     if (collide) S.collide++;
 
     var isMonthly = String(row[C.TYPE] || '').indexOf('รายเดือน') >= 0;
-    var r = rcCalc_(row[C.IN], row[C.OUT], row[C.DATE], isMonthly, calMap, tick, row[C.DAYTYPE]);
+
+    /* ★ ต่อเวลาจากจ๊อบก่อนหน้าของคนนี้ในวันนี้ (ถ้ามี) */
+    var gp = apGapPlan_(emp2, row[C.DATE], sid2 || ('row' + i));
+    var r = rcCalc_(row[C.IN], row[C.OUT], row[C.DATE], isMonthly, calMap, tick,
+                    row[C.DAYTYPE], gp ? gp.chainIn : null, gp ? gp.gap : 0);
+    if (gp && gp.overlap && gp.chainIn === null) r.overlapPrev = true;
+
+    /* ★ สถานะใช้ตัวสร้างข้อความตัวเดียวกับตอนสแกนออกและตอน HR แก้เวลา (rcStatus_)
+       ของเดิมเขียนเงื่อนไขซ้ำไว้ตรงนี้อีกชุด พอแก้กฎที่เดียวอีกที่เลยไม่ตาม
+       ทำให้แถวเดียวกันขึ้นข้อความคนละอย่างแล้วแต่ว่าใครเป็นคนคำนวณ */
+    var st = rcStatus_(r, n, pCol, collide, tick);
+    if (n > 1) st.info.push('✓ หารให้แล้ว · งานนี้ลง ' + n + ' จ๊อบ' +
+                            apMateMsg_(rowsOf[key2], i + 1));
     var H = function (m) { return rcDec_(m / n); };
 
-    /* ★ สถานะต้องบอก "ทุกเรื่อง" ของแถวนั้น ไม่ใช่เรื่องเดียวแล้วจบ
-       ของเดิมเป็น if-else ต่อกัน แถวที่คร่อมเที่ยงจะขึ้นแค่ "คร่อมเที่ยง"
-       แล้วกลบข้อความ "หารให้แล้ว 2 จ๊อบ" หายไป HR เลยนึกว่าระบบไม่ได้หารชั่วโมงให้
-       ตอนนี้เก็บทุกข้อความมาต่อกัน เรื่องร้ายแรงขึ้นก่อน */
-    var bad = [], info = [];
-    if (r.err)            bad.push('⛔ ' + r.err);
-    if (collide)          bad.push('⛔ รหัสรอบงานชนกับพนักงานคนอื่น — เวลาเข้าอาจไม่ใช่ของคนนี้ ให้ตรวจจากรูปสแกน');
-    if (n !== pCol)       bad.push('⚠ แถวซ้ำ — รอบนี้มี ' + n + ' แถว แต่คอลัมน์ P บอก ' + pCol);
-    if (H(r.ot15 + r.ot3) > 12) bad.push('⚠ OT สูงผิดปกติ');
-
-    /* ไม่ใช่ปัญหา แค่บอกให้หายสงสัย — ไม่นับเป็นแถวติดธง ไม่ต้องมีใครมาตาม */
-    if (r.crossLunch) {
-      info.push(tick ? '☑ อนุมัติ OT ผ่าเที่ยงแล้ว · บวกคืนให้ 1 ชม.'
-                     : 'ตัดพักเที่ยงให้แล้ว 1 ชม. · ถ้าทำงานจริงให้ติ๊กช่อง AH');
-    }
-    if (r.minApplied) info.push('งานสั้น · คิดขั้นต่ำ 0.5 ชม.');
-    if (n > 1)        info.push('✓ หารให้แล้ว · งานนี้ลง ' + n + ' จ๊อบ' +
-                                apMateMsg_(rowsOf[key2], i + 1));
-
-    var stat = bad.concat(info).join('  |  ');
-    if (bad.length) S.flag++;
-    if (r.err) S.err++;
+    var stat = st.bad.concat(st.info).join('  |  ');
+    if (st.flagged)   S.flag++;
+    if (r.err)        S.err++;
     if (r.crossLunch) S.cross++;
+    if (r.chained)    S.chain++;
+    if (st.gapAlert)  S.gap++;
 
     var amH = H(r.amOT + r.amWork);                    /* ทุกชั่วโมงก่อนเที่ยง */
     var pmH = H(r.pmWork + r.pmOT + r.lunchOT);        /* ตั้งแต่เที่ยงเป็นต้นไป */
@@ -276,6 +306,9 @@ function runApply(opts) {
     '\nแถว Check Out  : ' + S.rows +
     '\nแถวขึ้นธง      : ' + S.flag + '   (⛔ คิดไม่ได้ ' + S.err + ')' +
     '\nแถวคร่อมเที่ยง  : ' + S.cross + '  (ตัดพักเที่ยงให้แล้ว ไม่นับเป็นแถวติดธง · ถ้าทำงานจริงค่อยติ๊ก AH)' +
+    '\nแถวที่ต่อเวลาให้ : ' + S.chain + '   (เวลาที่หายระหว่างจ๊อบ ถูกรวมเข้าจ๊อบถัดไปแล้ว)' +
+    '\n  · ในนั้นห่างเกิน ' + RC.GAP_ALERT + ' นาที : ' + S.gap +
+      '  ← Alert ให้ HR ดู ไม่ใช่ความผิด ชั่วโมงคิดให้ครบแล้ว' +
     '\nแถวที่คอลัมน์ P ไม่ตรงจำนวนแถวจริง : ' + S.split +
     (S.split ? '  ← เดิมชั่วโมงหายไป รอบนี้แก้ให้แล้ว' : '') +
     '\nแถวรหัสรอบงานชนกัน : ' + S.collide +
@@ -341,33 +374,145 @@ function onEditRecalc(e) {
   }
 }
 
+/**
+ *  แก้เวลาแถวเดียว ต้องคิดใหม่ "ทั้งวันของคนนั้น" ไม่ใช่แถวเดียว
+ *  เพราะจ๊อบถัดไปเริ่มนับต่อจากจุดที่จ๊อบก่อนหน้าจบ (กติกาเวลาต่อเนื่อง)
+ *  ถ้าคิดแค่แถวที่แก้ จ๊อบที่เหลือจะยังอ้างเวลาเก่า ชั่วโมงรวมทั้งวันจะไม่ตรง
+ *  วันหนึ่งมีไม่กี่แถว จึงยังเร็วอยู่ ไม่ใช่การกวาดทั้งชีตแบบที่เคยทำให้ค้าง
+ */
 function apRecalcRow_(sh, row) {
-  var C = RC.C;
-  var v = sh.getRange(row, 1, 1, AC_.NOTE).getValues()[0];
-  if (String(v[C.STATUS]).trim() !== 'Check Out') return;
+  var C = RC.C, last = sh.getLastRow();
+  var v0 = sh.getRange(row, 1, 1, AC_.NOTE).getValues()[0];
+  if (String(v0[C.STATUS]).trim() !== 'Check Out') return;
 
-  var n = apRowsInSession_(sh, String(v[C.SESSION] || '').trim(), Number(v[C.PCOUNT]) || 1,
-                           String(v[C.EMP] || '').trim());
-  var isMonthly = String(v[C.TYPE] || '').indexOf('รายเดือน') >= 0;
-  var tick = apTicked_(v[AC_.TICK - 1]);
-  var r = rcCalc_(v[C.IN], v[C.OUT], v[C.DATE], isMonthly, rcLoadCal_(), tick, v[C.DAYTYPE]);
-  var H = function (m) { return rcDec_(m / n); };
+  var empId = String(v0[C.EMP] || '').trim();
+  var dKey  = rcKey_(v0[C.DATE]);
+  var cal   = rcLoadCal_();
 
-  /* ใช้กติกาเดียวกับ runApply — บอกทุกเรื่องของแถวนั้น ไม่ใช่เรื่องเดียวแล้วกลบที่เหลือ */
-  var bad = [], info = [];
-  if (r.err)                  bad.push('⛔ ' + r.err);
-  if (H(r.ot15 + r.ot3) > 12) bad.push('⚠ OT สูงผิดปกติ');
-  if (r.crossLunch) {
-    info.push(tick ? '☑ อนุมัติ OT ผ่าเที่ยงแล้ว · บวกคืนให้ 1 ชม.'
-                   : 'ตัดพักเที่ยงให้แล้ว 1 ชม. · ถ้าทำงานจริงให้ติ๊กช่อง AH');
+  /* เก็บทุกแถวของ "คนนี้ วันนี้" — อ่านชีตครั้งเดียวจบ */
+  var scan = (last > 1) ? sh.getRange(2, 1, last - 1, AC_.NOTE).getValues() : [];
+  var mine = [];
+  for (var i = 0; i < scan.length; i++) {
+    var s = scan[i];
+    if (String(s[C.STATUS]).trim() !== 'Check Out') continue;
+    if (String(s[C.EMP] || '').trim() !== empId)    continue;
+    if (rcKey_(s[C.DATE]) !== dKey)                 continue;
+    mine.push({ row: i + 2, v: s, sid: String(s[C.SESSION] || '').trim() || ('row' + (i + 2)) });
   }
-  if (r.minApplied) info.push('งานสั้น · คิดขั้นต่ำ 0.5 ชม.');
-  if (n > 1)        info.push('✓ หารให้แล้ว · งานนี้ลง ' + n + ' จ๊อบ');
-  var stat = bad.concat(info).join('  |  ');
+  if (!mine.length) mine = [{ row: row, v: v0,
+                              sid: String(v0[C.SESSION] || '').trim() || ('row' + row) }];
 
-  /* ★ เขียนผลผ่าน rcWriteRow_ ใน Recheck.gs — ทางเดียวกับที่ JOBTRACK ใช้
-     มีทางเขียนผลลัพธ์ทางเดียวทั้งระบบ จึงไม่มีวันเพี้ยนกันได้อีก */
-  rcWriteRow_(sh, row, r, n, v[C.DAYTYPE], stat);
+  /* กี่แถวต่อรอบงาน — ใช้หารชั่วโมงเวลาลงหลาย Process พร้อมกัน */
+  var cnt = {};
+  for (var a = 0; a < mine.length; a++) cnt[mine[a].sid] = (cnt[mine[a].sid] || 0) + 1;
+
+  /* รอบที่ 1 : คิดแบบยังไม่ต่อเวลา เพื่อรู้ว่าแต่ละรอบงานเริ่ม–จบตรงไหน */
+  var sess = {}, calcOf = {};
+  for (var b = 0; b < mine.length; b++) {
+    var m = mine[b], vv = m.v;
+    var pre = rcCalc_(vv[C.IN], vv[C.OUT], vv[C.DATE],
+                      String(vv[C.TYPE] || '').indexOf('รายเดือน') >= 0,
+                      cal, apTicked_(vv[AC_.TICK - 1]), vv[C.DAYTYPE]);
+    calcOf[m.row] = pre;
+    if (!pre.err && !sess[m.sid]) sess[m.sid] =
+      { key: m.sid, iM: pre.inMin, oM: pre.outMin, iRaw: pre.inRaw, oRaw: pre.outRaw };
+  }
+  var arr = []; for (var k in sess) arr.push(sess[k]);
+  var plan = rcChainPlan_(arr);
+
+  /* รอบที่ 2 : คิดใหม่พร้อมต่อเวลา แล้วเขียนลงทุกแถวของวันนั้น */
+  for (var c = 0; c < mine.length; c++) {
+    var mm = mine[c], w = mm.v, n = cnt[mm.sid] || 1;
+    var pCol = Number(w[C.PCOUNT]) || 1; if (pCol < 1) pCol = 1;
+    var tick = apTicked_(w[AC_.TICK - 1]);
+    var gp   = plan[mm.sid] || null;
+    var r = rcCalc_(w[C.IN], w[C.OUT], w[C.DATE],
+                    String(w[C.TYPE] || '').indexOf('รายเดือน') >= 0,
+                    cal, tick, w[C.DAYTYPE], gp ? gp.chainIn : null, gp ? gp.gap : 0);
+    if (gp && gp.overlap && gp.chainIn === null) r.overlapPrev = true;
+
+    var st = rcStatus_(r, n, pCol, false, tick);
+    if (n > 1) st.info.push('✓ หารให้แล้ว · งานนี้ลง ' + n + ' จ๊อบ');
+
+    /* ★ เขียนผลผ่าน rcWriteRow_ ใน Recheck.gs — ทางเดียวกับที่ JOBTRACK ใช้
+       มีทางเขียนผลลัพธ์ทางเดียวทั้งระบบ จึงไม่มีวันเพี้ยนกันได้อีก */
+    rcWriteRow_(sh, mm.row, r, n, w[C.DAYTYPE], st.bad.concat(st.info).join('  |  '));
+  }
+}
+
+/* ============================================================================
+ *  ③½ previewGapChain() — ดูก่อนว่า "เวลาต่อเนื่อง" จะเปลี่ยนอะไรบ้าง
+ *
+ *  ⛔ ไม่แก้ข้อมูลแม้แต่ช่องเดียว อ่านอย่างเดียว พิมพ์ผลลง log
+ *  ใช้ตรวจก่อนกด runApply ว่าชั่วโมงจะเพิ่มขึ้นกี่ชั่วโมง ใครได้เพิ่ม เพราะอะไร
+ * ========================================================================== */
+function previewGapChain() {
+  var sh = apSheet_(), C = RC.C, last = sh.getLastRow();
+  if (last < 2) return 'ไม่มีข้อมูล';
+  var v = sh.getRange(1, 1, last, AC_.NOTE).getValues();
+  var cal = rcLoadCal_();
+
+  /* รอบที่ 1 : เก็บรอบงานของแต่ละคน–แต่ละวัน */
+  var day = {}, rows = [];
+  for (var i = 1; i < last; i++) {
+    var w = v[i];
+    if (String(w[C.STATUS]).trim() !== 'Check Out') continue;
+    var e = String(w[C.EMP] || '').trim(), d = rcKey_(w[C.DATE]);
+    if (!e || !d) continue;
+    var isM = String(w[C.TYPE] || '').indexOf('รายเดือน') >= 0;
+    var tk  = apTicked_(w[AC_.TICK - 1]);
+    var pre = rcCalc_(w[C.IN], w[C.OUT], w[C.DATE], isM, cal, tk, w[C.DAYTYPE]);
+    var sid = String(w[C.SESSION] || '').trim() || ('row' + (i + 1));
+    rows.push({ row:i+1, w:w, e:e, d:d, sid:sid, isM:isM, tk:tk, pre:pre });
+    if (pre.err) continue;
+    var dk = e + '|' + d;
+    if (!day[dk]) day[dk] = {};
+    if (!day[dk][sid]) day[dk][sid] =
+      { key:sid, iM:pre.inMin, oM:pre.outMin, iRaw:pre.inRaw, oRaw:pre.outRaw };
+  }
+
+  var plans = {};
+  for (var dk2 in day) {
+    var arr = []; for (var s2 in day[dk2]) arr.push(day[dk2][s2]);
+    plans[dk2] = rcChainPlan_(arr);
+  }
+
+  /* รอบที่ 2 : เทียบก่อน–หลัง */
+  var nChain = 0, nAlert = 0, nOver = 0, addMin = 0, lines = [], big = [];
+  var seenSid = {};
+  for (var k = 0; k < rows.length; k++) {
+    var R = rows[k];
+    if (R.pre.err) continue;
+    var gp = (plans[R.e + '|' + R.d] || {})[R.sid];
+    if (!gp) continue;
+    if (gp.overlap && gp.chainIn === null) { if (!seenSid['o'+R.sid]) { nOver++; seenSid['o'+R.sid]=1; } continue; }
+    var post = rcCalc_(R.w[C.IN], R.w[C.OUT], R.w[C.DATE], R.isM, cal, R.tk, R.w[C.DAYTYPE], gp.chainIn, gp.gap);
+    var before = R.pre.hNormal + R.pre.ot1 + R.pre.ot15 + R.pre.ot2 + R.pre.ot3;
+    var after  = post.hNormal  + post.ot1  + post.ot15  + post.ot2  + post.ot3;
+    nChain++; addMin += (after - before);
+    if (gp.gap > RC.GAP_ALERT) nAlert++;
+    var ln = '  แถว ' + R.row + ' | ' + R.d + ' | ' + String(R.w[C.NAME] || '').substring(0, 20) +
+             '\n      สแกนเข้า ' + R.pre.inUse + ' → นับให้ตั้งแต่ ' + post.inUse +
+             '  (ห่าง ' + gp.gap + ' นาที)' +
+             '   ชม. ' + rcDec_(before) + ' → ' + rcDec_(after);
+    if (gp.gap > RC.GAP_ALERT) big.push({ g: gp.gap, t: ln }); else lines.push(ln);
+  }
+  big.sort(function (a, b) { return b.g - a.g; });
+
+  Logger.log('\n===== ทดลอง "เวลาต่อเนื่อง" (ยังไม่แก้ข้อมูล) ' + AP_VER + ' =====' +
+    '\nแท็บ                : ' + sh.getName() +
+    '\nแถวที่จะถูกต่อเวลา   : ' + nChain +
+    '\n  · ห่างเกิน ' + RC.GAP_ALERT + ' นาที (ขึ้น Alert) : ' + nAlert +
+    '\n  · ห่างไม่เกิน ' + RC.GAP_ALERT + ' นาที (เงียบ)   : ' + (nChain - nAlert) +
+    '\nแถวเวลาซ้อนกัน ⛔    : ' + nOver +
+    '\nชั่วโมงที่เพิ่มขึ้นรวมทั้งงวด : ' + rcDec_(addMin) + ' ชม.' +
+    '\n\n----- ห่างมากสุด 20 อันดับแรก (พวกนี้คือที่ต้องดูด้วยตา) -----\n' +
+    (big.slice(0, 20).map(function (x) { return x.t; }).join('\n') || '  ไม่มี') +
+    '\n\n----- ตัวอย่างช่องว่างสั้น ๆ 10 แถวแรก -----\n' +
+    (lines.slice(0, 10).join('\n') || '  ไม่มี') +
+    '\n\nยังไม่ได้แก้อะไรทั้งนั้น ถ้าตัวเลขโอเคค่อยกด runApply' +
+    '\n==============================');
+  return { chained: nChain, alert: nAlert, overlap: nOver, addHours: rcDec_(addMin) };
 }
 
 /* ==================================== ④ แก้วันที่เก่าให้เป็นมาตรฐานเดียวกัน */

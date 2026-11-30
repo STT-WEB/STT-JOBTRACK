@@ -17,7 +17,7 @@
  */
 
 var RC = {
-  VER      : 'v6.2 (2569-09-01)',   /* ★ เลขนี้จะพิมพ์ในทุก log — ใช้เช็กว่ารันโค้ดตัวไหน */
+  VER      : 'v6.3 (2569-09-01)',   /* ★ เลขนี้จะพิมพ์ในทุก log — ใช้เช็กว่ารันโค้ดตัวไหน */
   LOG_ID   : '1ZPl3uVRtM5r4sPA-yX1OwTyp34XCTIcKRC0Sx8qsr9s',  // JOBTRACK_Job_Log 2026
   DB_ID    : '1MYWORYN3sOjov3Gxv3UqCV1jRSxgxwGi1tRomFUGSr0',  // ฐานข้อมูลพนักงาน
   TAB      : '',            /* เว้นว่าง = หาแท็บงวดปัจจุบันเอง · ใส่ชื่อถ้าจะเจาะจงงวดเก่า */
@@ -42,6 +42,13 @@ var RC = {
      (กว้างกว่านี้ = คนลืมสแกนออกข้ามคืนจะหลุดมาเป็นชั่วโมงจ่ายเงินได้) */
   OTN_IN   : 1020,          /* 17:00 */
   OTN_OUT  : 120,           /* 02:00 */
+
+  /* ★ เวลาต่อเนื่องระหว่างจ๊อบ
+     พนักงานสแกนออกจ๊อบเก่า 10:15 แล้วไปสแกนเข้าจ๊อบใหม่ 10:40 — 25 นาทีนั้น
+     เขาไม่ได้หายไปไหน (ไปเบิกของ เข้าห้องน้ำ เดินไปอีกไลน์) แต่ระบบเดิมทิ้งทั้งดุ้น
+     กติกาใหม่ : จ๊อบถัดไปเริ่มนับต่อจากจุดที่จ๊อบก่อนหน้าจบ เวลาจึงไม่หายอีก
+     ช่องว่างจะถูกกลืนเข้าจ๊อบถัดไปเสมอ ไม่ต้องรออนุมัติ แต่ต้องมี Alert ให้ HR เห็น */
+  GAP_ALERT: 30,            /* ช่องว่างเกินกี่นาที (ไม่นับเวลาพัก) ถึงจะเตือน HR */
 
   CAL_TAB  : 'ประเภทวันทำงาน',
   /* ตำแหน่งคอลัมน์ (0-based) — ตรงกับ JOBTRACK */
@@ -81,6 +88,60 @@ function rcMin_(t) {
 function rcHHMM_(m) { m = ((m % 1440) + 1440) % 1440;
   return ('0' + Math.floor(m / 60)).slice(-2) + ':' + ('0' + (m % 60)).slice(-2); }
 function rcDec_(m) { return m <= 0 ? 0 : Math.round(m / 60 * 100) / 100; }
+
+/* ---------------------------------------------- ช่องว่างระหว่างจ๊อบ (เวลาต่อเนื่อง) */
+/** นาทีที่ช่วง [a,b) กับ [c,d) ทับกัน */
+function rcOverlap_(a, b, c, d) { var lo = Math.max(a, c), hi = Math.min(b, d); return hi > lo ? hi - lo : 0; }
+
+/** ช่องว่าง "ของจริง" — หักเวลาพักออกก่อน ไม่งั้นพักเที่ยงจะโดนเตือนทุกวัน
+    เทียบทั้งวันนี้และวันถัดไป เผื่อจ๊อบที่ลากข้ามเที่ยงคืน */
+function rcGapReal_(fromM, toM) {
+  if (toM <= fromM) return 0;
+  var gap = toM - fromM;
+  for (var d = 0; d <= Math.floor(toM / 1440); d++) {
+    var b = d * 1440;
+    gap -= rcOverlap_(fromM, toM, b + 720,          b + 780);           /* พักเที่ยง 12:00–13:00 */
+    gap -= rcOverlap_(fromM, toM, b + RC.BRK_FROM,  b + RC.BRK_TO);     /* พักเย็น 19:30–20:00 */
+  }
+  return Math.max(0, gap);
+}
+
+/**
+ *  วางแผน "ต่อเวลา" ของพนักงาน 1 คน ใน 1 วัน
+ *  sessions = [{ key, iM, oM, iRaw, oRaw }] ← 1 รายการ = 1 รอบงาน (ไม่ใช่ 1 แถว)
+ *      iM/oM  = เวลาที่ปัดแล้ว ใช้ "ต่อเวลา" ให้ชั่วโมงบรรจบกันพอดีไม่มีเศษ
+ *      iRaw/oRaw = เวลาสแกนจริง ใช้ "วัดช่องว่าง" ที่เอาไปเตือน HR
+ *  คืน { key : { chainIn, gap, overlap } }  เฉพาะรอบที่ต้องขยับ
+ *
+ *  เวลาออกไม่ขึ้นกับการต่อเวลา (ดึงเวลาเข้าให้เร็วขึ้นไม่ไปแตะเวลาออก)
+ *  จึงคำนวณทุกรอบแยกกันก่อนแล้วค่อยเรียงต่อกันได้เลย ไม่ต้องวนคิดซ้ำ
+ */
+function rcChainPlan_(sessions) {
+  var ok = [];
+  for (var i = 0; i < sessions.length; i++) {
+    var s = sessions[i];
+    if (s && s.iM != null && s.oM != null && s.oM > s.iM) ok.push(s);
+  }
+  ok.sort(function (a, b) { return (a.iM - b.iM) || (a.oM - b.oM); });
+
+  var plan = {}, prevOut = null, prevOutRaw = null;
+  for (var k = 0; k < ok.length; k++) {
+    var c = ok[k];
+    if (prevOut !== null && prevOut !== c.iM) {
+      if (prevOut >= c.oM) {
+        /* จ๊อบนี้จมอยู่ในจ๊อบก่อนหน้าทั้งดุ้น — ต่อเวลาไม่ได้ ต้องให้คนมาดู */
+        plan[c.key] = { chainIn: null, gap: 0, overlap: true };
+      } else {
+        /* ช่องว่างวัดจากเวลาสแกนจริง แล้วหักเวลาพักออก — เลขนี้คือตัวที่เอาไปเตือน */
+        var g = (prevOutRaw !== null && c.iRaw != null && c.iRaw > prevOutRaw)
+                ? rcGapReal_(prevOutRaw, c.iRaw) : 0;
+        plan[c.key] = { chainIn: prevOut, gap: g, overlap: prevOut > c.iM };
+      }
+    }
+    if (prevOut === null || c.oM > prevOut) { prevOut = c.oM; prevOutRaw = (c.oRaw != null ? c.oRaw : c.oM); }
+  }
+  return plan;
+}
 
 /* ------------------------------------------------- กฎปัดเวลา v5 (ตามข้อ 3) */
 function rcSnapIn_(m) {
@@ -167,7 +228,7 @@ function rcAddDay_(dateVal, n) {
  *    ot2     OT ×2  วันหยุด รายวัน    (ในกรอบ 08–17)
  *    ot3     OT ×3  OT ในวันหยุด      (ก่อน 08 · หลัง 17)
  */
-function rcCalc_(inRaw, outRaw, dateStr, isMonthly, calMap, lunchApproved, dayType0) {
+function rcCalc_(inRaw, outRaw, dateStr, isMonthly, calMap, lunchApproved, dayType0, chainIn, chainGap) {
   /* dayType0 = ค่าในคอลัมน์ T ของแถวนั้น — เชื่อถือได้กว่าไปหาในปฏิทิน ใช้เป็นตัวหลักของวันแรก */
   var rcDay = function (off, key) {
     if (off === 0 && dayType0 && String(dayType0).trim()) return rcKind_(dayType0);
@@ -176,7 +237,11 @@ function rcCalc_(inRaw, outRaw, dateStr, isMonthly, calMap, lunchApproved, dayTy
   var r = { hNormal:0, ot1:0, ot15:0, ot2:0, ot3:0, lunch:0, brk:0,
             /* แตกตามช่วงของวันด้วย — ไว้โชว์ให้ HR เห็นว่าชั่วโมงมาจากช่วงไหน */
             amOT:0, amWork:0, pmWork:0, pmOT:0, lunchOT:0,
-            inUse:'', outUse:'', crossLunch:false, minApplied:false, err:'' };
+            inUse:'', outUse:'', crossLunch:false, minApplied:false, err:'',
+            /* เวลาต่อเนื่อง : inMin/outMin ไว้ให้ตัววางแผนเรียงลำดับจ๊อบ
+               chained = จ๊อบนี้ถูกดึงเวลาเข้าให้เร็วขึ้น · gapAbs = นาทีที่กลืนเข้ามา */
+            inMin:null, outMin:null, inRaw:null, outRaw:null,
+            chained:false, gapAbs:0, inScan:'', lunchInGap:false, overlapPrev:false };
 
   var i0 = rcMin_(inRaw), o0 = rcMin_(outRaw);
   if (i0 < 0) { r.err = 'ไม่มีเวลาเข้า'; return r; }
@@ -222,6 +287,29 @@ function rcCalc_(inRaw, outRaw, dateStr, isMonthly, calMap, lunchApproved, dayTy
     r.outUse = rcHHMM_(oM);        /* โชว์เวลาออกที่ใช้จริงหลังให้ขั้นต่ำ */
     r.minApplied = true;
   }
+
+  /* ★ ต่อเวลาจากจ๊อบก่อนหน้า — ดึง "เวลาเข้าที่ใช้คิด" ไปที่จุดที่จ๊อบก่อนจบ
+     ช่อง C ของจริงไม่ถูกแตะเลย เวลาสแกนจริงยังอยู่ครบไว้เทียบรูป
+     ที่ขยับคือคอลัมน์ Y (เวลาเข้า ปัดแล้ว) ซึ่งเป็นตัวที่เอาไปคิดเงิน
+
+     ★ ตัวเลขที่เอาไปเตือน HR ต้องวัดจาก "เวลาสแกนจริง" ไม่ใช่เวลาที่ปัดแล้ว
+       ออก 10:15 เข้า 10:40 = ห่างจริง 25 นาที
+       แต่ปัดแล้วเป็น 10:00 กับ 11:00 = ดูเหมือนห่าง 60 นาที
+     ถ้าเอาเลขที่ปัดไปเตือน ทุกแถวจะเด้ง Alert ทั้งที่ไม่มีอะไรผิด */
+  r.inRaw = i0; r.outRaw = (o0 < i0 ? o0 + 1440 : o0);
+  if (chainIn !== null && chainIn !== undefined && chainIn !== iM && chainIn < oM) {
+    r.inScan  = rcHHMM_(i0);                  /* เวลาสแกนจริง ไว้อธิบายให้ HR */
+    r.gapAbs  = Math.max(0, Math.round(chainGap || 0));   /* ตัววางแผนวัดมาจากเวลาสแกนจริงแล้ว */
+    iM = chainIn;
+    r.inUse   = rcHHMM_(iM);
+    r.chained = true;
+    if (oM - iM > RC.MIN_UNIT) r.minApplied = false;   /* ยาวพอแล้ว ไม่ใช่งานขั้นต่ำอีก */
+    /* ต่อเวลาแล้วคร่อมเที่ยง = ตัดพักให้เหมือนเดิม แต่ห้ามชวนให้ติ๊ก AH
+       เพราะเขาไม่ได้ทำงานผ่าเที่ยงจริง แค่ช่องว่างพาดผ่านเวลาพักเท่านั้น
+       ถ้าไปติ๊กจะได้ OT ฟรี 1 ชม. ทั้งที่ไม่ได้ทำ */
+    if (iM <= 720 && oM >= 780 && !r.crossLunch) r.lunchInGap = true;
+  }
+  r.inMin = iM; r.outMin = oM;
 
   var cursor = iM, guard = 0;
   while (cursor < oM && guard < 8) {
@@ -617,8 +705,28 @@ function rcStatus_(r, n, pCol, collide, tick) {
                    : 'ตัดพักเที่ยงให้แล้ว 1 ชม. · ถ้าทำงานจริงให้ติ๊กช่อง AH');
   }
   if (r.brk) info.push('ตัดพักเย็น 19:30–20:00 ให้แล้ว ' + rcDec_(r.brk / n) + ' ชม.');
+  if (r.lunchInGap) info.push('ช่องว่างคาบเวลาพักเที่ยง · หักพักให้แล้ว (ไม่ต้องติ๊ก AH)');
   if (r.minApplied) info.push('งานสั้น · คิดขั้นต่ำ 0.5 ชม.');
-  return { bad: bad, info: info, flagged: bad.length > 0 };
+
+  /* ★ เวลาต่อเนื่อง — เป็น "Alert" ไม่ใช่ "ปัญหา"
+     ชั่วโมงถูกรวมให้เรียบร้อยแล้ว ไม่ต้องรออนุมัติ ไม่ต้องมีใครมาแก้
+     จึงใส่ไว้ฝั่ง info ไม่นับเป็นแถวติดธง (ไม่งั้นปิดงวดไม่ได้ทั้งที่ไม่มีอะไรผิด)
+     แต่ติดเครื่องหมาย ⚠ ไว้ให้ HR กรองเจอ และนับยอดแยกให้ดูใน log */
+  var gapAlert = false;
+  if (r.chained) {
+    if (r.gapAbs > RC.GAP_ALERT) {
+      gapAlert = true;
+      info.push('⚠ ห่างจากจ๊อบก่อนหน้า ' + r.gapAbs + ' นาที (สแกนเข้า ' + r.inScan +
+                ' · นับให้ตั้งแต่ ' + r.inUse + ') — เวลาไม่หาย รวมเข้าจ๊อบนี้แล้ว');
+    } else if (r.gapAbs > 0) {
+      info.push('ต่อเวลาจากจ๊อบก่อนหน้า ' + r.gapAbs + ' นาที');
+    } else {
+      info.push('ต่อเวลาจากจ๊อบก่อนหน้า · เริ่มนับ ' + r.inUse);
+    }
+  }
+  if (r.overlapPrev) bad.push('⛔ เวลาซ้อนกับจ๊อบก่อนหน้าทั้งช่วง — ดูรูปสแกนแล้วแก้ช่อง C หรือ D');
+
+  return { bad: bad, info: info, flagged: bad.length > 0, gapAlert: gapAlert };
 }
 
 /**
