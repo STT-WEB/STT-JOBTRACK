@@ -4,6 +4,10 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>STT-JOBTRACK · Check In</title>
+<link rel="manifest" href="manifest.json">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#0f1117">
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@300;400;500;600;700&family=IBM+Plex+Mono:wght@400;600&display=swap" rel="stylesheet">
 <style>
 :root{
@@ -530,6 +534,7 @@ const L = {
 };
 
 let lg='th', sp=null, sa=null, submitting=false, isBlocked=false, canEditProcess=false, lastCheckInRow=null;
+var _coConfirmed=false;  // ★ ยืนยันว่าเช็คเอาท์งานเก่าแล้ว (ถามก่อนเข้างานใหม่)
 let spSel=[], procLevel='main', activeMainIdx=null;   // เลือกหลายงาน + ระดับ 2 ชั้น
 let capturedPhotos = []; // เก็บ base64 รูปที่ถ่าย (1 รูป/process)
 let outProcs=[];         // process ที่ต้องถ่ายตอนออกงาน
@@ -654,6 +659,7 @@ async function checkStatus(force){
       document.getElementById('blocked-card').classList.remove('show');
     }
   }catch(e){
+    if(!navigator.onLine){ isBlocked=false; return; }  // ★ ออฟไลน์: ไม่บล็อก ให้สแกนเก็บไว้ได้
     throw e; // rethrow เพื่อให้ retry logic ทำงานได้
   }
 }
@@ -730,6 +736,7 @@ async function doSubmit(){
   if(sa==='out'){ outProcs=getOutProcs(); var _N=outProcs.length||1,_miss=[]; for(var _k=0;_k<_N;_k++){ if(capturedPhotos.filter(function(p){return p.procIdx===_k;}).length===0) _miss.push(outProcs[_k]||('งาน '+(_k+1))); } if(_miss.length){ showToast('ถ่ายรูปให้ครบทุก process ก่อน: '+_miss.join(', ')); return; } }
   if(!sa){showToast('กรุณาเลือก เข้างาน หรือ ออกงาน');return;}
   if(sa==='in' && isBlocked){showToast('มีงานค้าง กรุณา Check Out ก่อน');return;}
+  if(sa==='in' && !_coConfirmed){ showCheckoutConfirm(); return; }   // ★ เตือนก่อนเข้างานใหม่
 
   // ถ้าเป็นการแก้ Process (canEditProcess ถูกปิดแล้ว แต่ sa==='in')
   // ระบบจะส่ง action UPDATE_PROCESS แทน CHECK_IN
@@ -752,15 +759,23 @@ async function doSubmit(){
   var action = 'CHECK_IN';
   if(sa==='out') action = 'CHECK_OUT';
 
+  var _scanTs=Date.now(); var _uid=OFF_genUid();   // ★ เวลาจริง + uid กันซ้ำ (offline)
   const payload={
     action:   action,
-    emp_id:   EMP_ID, emp_name:EMP_NAME, emp_dept:EMP_DEPT, line_id:LINE_UID,
+    emp_id:   EMP_ID, emp_name:EMP_NAME, emp_dept:EMP_DEPT, line_id:LINE_UID, client_uid:_uid,
     job_id:   JOB_ID, job_name:JOB_NAME, job_zone:JOB_ZONE,
     process:  procName, lang:lg,
   };
 
   // รูปจะ Upload ใน Background หลัง Check Out สำเร็จ ไม่บล็อก UX
 
+  if(!navigator.onLine){   // ★ ไม่มีเน็ต → เก็บไว้ส่งทีหลัง
+    document.getElementById('loading').classList.remove('show');
+    await OFF_enqueue(payload,_scanTs,_uid);
+    OFF_savedScreen(d, action, procName, today, now);
+    submitting=false; _coConfirmed=false; document.getElementById('lbl-sub').disabled=false;
+    return;
+  }
   try{
     const result=await apiPost(payload);
     document.getElementById('loading').classList.remove('show');
@@ -775,9 +790,10 @@ async function doSubmit(){
     showSuccess(result, today, now, procName, d);
   }catch(err){
     document.getElementById('loading').classList.remove('show');
-    showToast(d.err);
+    try{ await OFF_enqueue(payload,_scanTs,_uid); OFF_savedScreen(d, action, procName, today, now); }  // ★ ส่งล้ม → เก็บออฟไลน์ (กันซ้ำด้วย client_uid)
+    catch(e2){ showToast(d.err); }
   }finally{
-    submitting=false;
+    submitting=false; _coConfirmed=false;
     document.getElementById('lbl-sub').disabled=false;
   }
 }
@@ -961,6 +977,23 @@ function resetApp(){
     return;
   }
   goMainScreen();
+}
+
+function showCheckoutConfirm(){
+  var ov=document.createElement('div'); ov.id='co-confirm';
+  ov.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,.78);z-index:9500;display:flex;align-items:center;justify-content:center;padding:20px;';
+  var card=document.createElement('div');
+  card.style.cssText='background:#0f1117;border:1px solid rgba(255,255,255,.12);border-radius:20px;padding:24px;width:100%;max-width:340px;text-align:center;color:#fff;';
+  card.innerHTML='<div style="font-size:38px;margin-bottom:10px;">⚠️</div>'+
+    '<div style="font-size:18px;font-weight:bold;margin-bottom:8px;">ก่อนเริ่มงานใหม่</div>'+
+    '<div style="font-size:15px;opacity:.85;margin-bottom:20px;line-height:1.5;">เช็คเอาท์งานเก่าเรียบร้อยหรือยัง?<br>ถ้ายังไม่ได้ ให้ไปเช็คเอาท์งานเก่าก่อน</div>';
+  var b1=document.createElement('button'); b1.textContent='ยังไม่ได้ — ขอเช็คเอาท์ก่อน';
+  b1.style.cssText='display:block;width:100%;background:#263041;color:#fff;border:1px solid rgba(255,255,255,.15);border-radius:12px;padding:13px;font-size:15px;margin-bottom:10px;';
+  b1.onclick=function(){ try{document.body.removeChild(ov);}catch(e){} if(_lastCheckResult&&_lastCheckResult.hasOpen){ showBlocked(_lastCheckResult.openJob); } else { showToast('กรุณาไปเช็คเอาท์งานเก่าก่อน แล้วค่อยสแกนเข้างานใหม่'); } };
+  var b2=document.createElement('button'); b2.textContent='เรียบร้อยแล้ว / ไม่มีงานค้าง';
+  b2.style.cssText='display:block;width:100%;background:#2e7d32;color:#fff;border:none;border-radius:12px;padding:13px;font-size:15px;font-weight:bold;';
+  b2.onclick=function(){ try{document.body.removeChild(ov);}catch(e){} _coConfirmed=true; doSubmit(); };
+  card.appendChild(b1); card.appendChild(b2); ov.appendChild(card); document.body.appendChild(ov);
 }
 
 function showEditProcessDialog(){
@@ -1383,6 +1416,108 @@ renderProcs();
 
   tryCheckStatus();
 })();
+</script>
+<script>
+/* ===== STT JOBTRACK Offline Queue (v1) =====
+   เก็บการสแกนลง IndexedDB เมื่อไม่มีเน็ต/ส่งไม่สำเร็จ แล้ว sync อัตโนมัติเมื่อเน็ตกลับ
+   - จำ "เวลาจริงตอนสแกน" (client_time) + client_uid กันบันทึกซ้ำ
+   - รูป (เฉพาะ Check Out) บีบ 720px เก็บไว้ อัปทีหลังแบบ background            */
+var OFF_DB='jobtrack_offline', OFF_STORE='scans', OFF_syncing=false;
+function OFF_genUid(){ return 'U-'+(typeof EMP_ID!=='undefined'?EMP_ID:'')+'-'+Date.now()+'-'+Math.random().toString(36).slice(2,7); }
+function OFF_open(){ return new Promise(function(res,rej){ var r=indexedDB.open(OFF_DB,1); r.onupgradeneeded=function(e){ e.target.result.createObjectStore(OFF_STORE,{keyPath:'uid'}); }; r.onsuccess=function(e){ res(e.target.result); }; r.onerror=function(){ rej(r.error); }; }); }
+function OFF_add(rec){ return OFF_open().then(function(db){ return new Promise(function(res,rej){ var tx=db.transaction(OFF_STORE,'readwrite'); tx.objectStore(OFF_STORE).put(rec); tx.oncomplete=function(){res();}; tx.onerror=function(){rej(tx.error);}; }); }); }
+function OFF_all(){ return OFF_open().then(function(db){ return new Promise(function(res,rej){ var tx=db.transaction(OFF_STORE,'readonly'); var rq=tx.objectStore(OFF_STORE).getAll(); rq.onsuccess=function(){ res(rq.result||[]); }; rq.onerror=function(){ rej(rq.error); }; }); }); }
+function OFF_del(uid){ return OFF_open().then(function(db){ return new Promise(function(res,rej){ var tx=db.transaction(OFF_STORE,'readwrite'); tx.objectStore(OFF_STORE).delete(uid); tx.oncomplete=function(){res();}; tx.onerror=function(){rej(tx.error);}; }); }); }
+function OFF_count(){ return OFF_all().then(function(a){ return a.length; }); }
+
+function OFF_enqueue(payload, scanTs, uid){
+  return (function(){
+    var photos=[];
+    var chain=Promise.resolve();
+    try{
+      if(payload.action==='CHECK_OUT' && typeof capturedPhotos!=='undefined' && capturedPhotos.length){
+        var N=(typeof outProcs!=='undefined'&&outProcs.length)?outProcs.length:1;
+        for(var k=0;k<N;k++){
+          (function(k){
+            var ims=capturedPhotos.filter(function(p){return p.procIdx===k;});
+            ims.forEach(function(im){
+              chain=chain.then(function(){ return compressForUpload(im.b64,720,0.7); }).then(function(c){ photos.push({procIdx:k,proc:(typeof outProcs!=='undefined'&&outProcs[k])||payload.process,b64:c}); });
+            });
+          })(k);
+        }
+      }
+    }catch(e){}
+    return chain.then(function(){
+      return OFF_add({uid:uid, payload:payload, client_time:scanTs, date:(new Date()).toLocaleDateString('th-TH'), photos:photos, createdAt:Date.now()});
+    }).then(function(){
+      if(typeof capturedPhotos!=='undefined') capturedPhotos=[];
+      OFF_badge();
+    });
+  })();
+}
+
+function OFF_uploadPhotos(rec){
+  var byK={};
+  (rec.photos||[]).forEach(function(p){ if(!byK[p.procIdx]) byK[p.procIdx]={proc:p.proc,imgs:[]}; byK[p.procIdx].imgs.push(p.b64); });
+  var ks=Object.keys(byK), chain=Promise.resolve();
+  ks.forEach(function(k){
+    var g=byK[k], code=String(g.proc||'').split(' ')[0];
+    var payload={action:'UPLOAD_PHOTOS',emp_id:rec.payload.emp_id,job_id:rec.payload.job_id,process:g.proc,proc_code:code,date:rec.date||'',images:g.imgs};
+    chain=chain.then(function(){
+      return fetch(APPS_SCRIPT_URL,{method:'POST',mode:'no-cors',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify(payload)}).catch(function(){});
+    });
+  });
+  return chain;
+}
+
+function OFF_sync(manual){
+  if(OFF_syncing) return Promise.resolve();
+  return OFF_all().then(function(items){
+    if(!items.length){ OFF_badge(); return; }
+    if(!navigator.onLine){ if(manual) showToast('ยังไม่มีเน็ต รอสัญญาณก่อนนะ'); return; }
+    OFF_syncing=true; OFF_badge('กำลังส่ง...');
+    items.sort(function(a,b){ return a.createdAt-b.createdAt; });  // check-in ก่อน check-out
+    var i=0;
+    function step(){
+      if(i>=items.length){ OFF_syncing=false; OFF_badge(); if(manual) showToast('ส่งขึ้นระบบครบแล้ว'); return; }
+      var rec=items[i++];
+      var p=Object.assign({},rec.payload,{queued:true,client_time:rec.client_time,client_uid:rec.uid});
+      return apiPost(p).then(function(res){
+        if(!res || res.ok===false){
+          if(res && res.message==='NO_CHECKIN_FOUND'){ return OFF_del(rec.uid).then(step); }
+          if(res && (res.blocked || res.message==='OPEN_JOB_EXISTS')){ rec.blocked=true; return OFF_add(rec).then(function(){ showToast('⚠️ มีงานค้างเก่ายังไม่เช็คเอาท์ — รายการนี้ต้องไปขอแก้เวลา'); }).then(step); }
+          return step(); // อื่น ๆ: เก็บไว้ลองใหม่รอบหน้า
+        }
+        var after=(rec.photos&&rec.photos.length)?OFF_uploadPhotos(rec):Promise.resolve();
+        return after.then(function(){ return OFF_del(rec.uid); }).then(function(){ OFF_badge('กำลังส่ง...'); return step(); });
+      }).catch(function(){ OFF_syncing=false; OFF_badge(); }); // เน็ตหลุด → หยุด ไว้ลองใหม่
+    }
+    return step();
+  });
+}
+
+function OFF_badge(txt){
+  OFF_all().then(function(_it){ var n=_it.length; var _bk=_it.filter(function(x){return x.blocked;}).length;
+    var el=document.getElementById('off-badge');
+    if(!el){ el=document.createElement('div'); el.id='off-badge'; el.style.cssText='position:fixed;left:0;right:0;bottom:0;z-index:9000;display:none;align-items:center;justify-content:space-between;gap:10px;padding:10px 14px;background:#1c2230;border-top:1px solid rgba(255,255,255,.12);color:#fff;font-size:14px;'; document.body.appendChild(el); }
+    if(n>0){
+      el.style.display='flex';
+      el.innerHTML='<span>📡 ค้างส่ง '+n+' รายการ'+(_bk?(' <span style="color:#ffb300">⚠ '+_bk+' ติดงานค้าง</span>'):'')+(txt?(' · '+txt):'')+'</span>';
+      if(!txt){ var b=document.createElement('button'); b.textContent='ส่งขึ้นระบบ'; b.style.cssText='background:#2e7d32;color:#fff;border:none;border-radius:8px;padding:8px 14px;font-size:14px;font-weight:bold;'; b.onclick=function(){ OFF_sync(true); }; el.appendChild(b); }
+    } else { el.style.display='none'; }
+  });
+}
+
+function OFF_savedScreen(d, action, procName, today, now){
+  if(action==='CHECK_IN'){ try{ openJobProc=procName; }catch(e){} }
+  showToast('✅ บันทึกออฟไลน์แล้ว — จะส่งขึ้นระบบอัตโนมัติเมื่อมีเน็ต');
+  OFF_badge();
+  setTimeout(function(){ try{ goMainScreen(); }catch(e){} }, 1500);
+}
+
+if('serviceWorker' in navigator){ window.addEventListener('load',function(){ navigator.serviceWorker.register('sw.js').catch(function(){}); }); }
+window.addEventListener('online', function(){ OFF_sync(false); });
+window.addEventListener('load', function(){ setTimeout(function(){ OFF_badge(); if(navigator.onLine) OFF_sync(false); }, 1500); });
 </script>
 </body>
 </html>

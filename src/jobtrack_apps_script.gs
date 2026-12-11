@@ -445,6 +445,18 @@ function dispatch(data) {
 // ============================================================
 // CHECK OPEN JOB
 // ============================================================
+function findByUid_(uid){
+  if(!uid) return null;
+  try{
+    var ss=SpreadsheetApp.openById(LOG_SHEET_ID); var cur=getJobLogSheet(); var sheets=[cur];
+    var prev=ss.getSheets().filter(function(s){return s.getName().indexOf('Job_Log_')===0&&s.getName()!==cur.getName();});
+    prev.sort(function(a,b){return b.getName().localeCompare(a.getName());});
+    if(prev.length) sheets.push(prev[0]);
+    for(var s=0;s<sheets.length;s++){ var v=sheets[s].getDataRange().getValues();
+      for(var i=v.length-1;i>=1;i--){ if(String(v[i][COL.SESSION]).trim()===String(uid).trim()) return {time_in:timeToString(v[i][COL.TIME_IN]),date:String(v[i][COL.DATE])}; } }
+  }catch(e){}
+  return null;
+}
 function checkOpenJob(empId) {
   if (!empId) return {ok:true,hasOpen:false};
   var ss=SpreadsheetApp.openById(LOG_SHEET_ID); var currentSheet=getJobLogSheet(); var sheetsToCheck=[currentSheet];
@@ -494,10 +506,12 @@ function appendRowSafe_(sheet, row) {
 // CHECK IN
 // ============================================================
 function doCheckIn(data) {
+  var _now=(data.queued&&data.client_time)?new Date(Number(data.client_time)):new Date();   // ★ offline: ใช้เวลาจริงตอนสแกน
+  if(data.queued&&data.client_uid){ var _dup=findByUid_(data.client_uid); if(_dup) return {ok:true,action:'CHECK_IN',dup:true,time_in:_dup.time_in,date:_dup.date}; }  // ★ กันบันทึกซ้ำตอน sync
   // ตรวจงานค้างก่อนเข้าล็อก — ส่วนนี้อ่านอย่างเดียวและช้า ไม่ควรถือล็อกไว้
   var status=checkOpenJob(data.emp_id);
   if (status.hasOpen) return {ok:false,blocked:true,message:'OPEN_JOB_EXISTS',openJob:status.openJob};
-  var sheet=getJobLogSheet(); var now=new Date();
+  var sheet=getJobLogSheet(); var now=_now;
   // ★ เก็บ "เวลาจริง" ลงชีต ไม่ปัดตั้งแต่ตอนสแกน
   //   ของเดิมปัดแล้วเขียนทับเวลาจริงทิ้งเลย พอ HR เปิดคอลัมน์ C มาก็เห็นแต่เวลาที่ปัดแล้ว
   //   ตรวจสอบย้อนหลังไม่ได้ และขัดกับที่ตกลงกันว่า C·D = เวลาจริง / Y·Z = เวลาที่ปัด
@@ -508,7 +522,7 @@ function doCheckIn(data) {
   var dateStr=formatDate(now); var dayType=getDayType(dateStr);
   var procRaw=String(data.process||'');
   var procCount=procRaw.split(' || ').map(function(x){return x.trim();}).filter(Boolean).length || 1;
-  var sessionId='S-'+String(data.emp_id||'')+'-'+Utilities.formatDate(now,'Asia/Bangkok','yyMMddHHmmss');
+  var sessionId=(data.client_uid?String(data.client_uid):('S-'+String(data.emp_id||'')+'-'+Utilities.formatDate(now,'Asia/Bangkok','yyMMddHHmmss')));  // ★ offline: ใช้ uid จาก client กันซ้ำ
   var row=new Array(29).fill('');
   row[COL.TIMESTAMP]=now.toLocaleString('th-TH'); row[COL.DATE]=dateStr; row[COL.TIME_IN]=timeStr;
   row[COL.JOB_ID]=String(data.job_id||''); row[COL.JOB_NAME]=String(data.job_name||'');
@@ -544,7 +558,7 @@ function doCheckOut(data) {
   else sheet=getJobLogSheet();
   values=sheet.getDataRange().getValues();
   // ★ เหมือนตอน Check In — เก็บเวลาจริงลงชีต ส่วนเวลาที่ปัดใช้เฉพาะคำนวณกับโชว์หน้าจอ
-  var now=new Date(); var nowMinOut=now.getHours()*60+now.getMinutes();
+  var now=(data.queued&&data.client_time)?new Date(Number(data.client_time)):new Date(); var nowMinOut=now.getHours()*60+now.getMinutes();  // ★ offline: เวลาจริงตอนสแกน
   var timeOut=formatTime(now);                          /* เวลาจริง → ลงชีต */
   var timeOutSnap=minToStr(snapCheckOut(nowMinOut));    /* เวลาที่ปัด → ใช้คำนวณ */
   var targetRow=-1;
