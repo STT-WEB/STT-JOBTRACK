@@ -1479,9 +1479,9 @@ function OFF_sync(manual){
     if(!navigator.onLine){ if(manual) showToast('ยังไม่มีเน็ต รอสัญญาณก่อนนะ'); return; }
     OFF_syncing=true; OFF_badge('กำลังส่ง...');
     items.sort(function(a,b){ return a.createdAt-b.createdAt; });  // check-in ก่อน check-out
-    var i=0;
+    var i=0; var _sent=0;
     function step(){
-      if(i>=items.length){ OFF_syncing=false; OFF_badge(); if(manual) showToast('ส่งขึ้นระบบครบแล้ว'); return; }
+      if(i>=items.length){ OFF_syncing=false; OFF_badge(); if(_sent>0) showToast('✅ ส่งงานที่ค้าง '+_sent+' รายการขึ้นระบบแล้ว'); else if(manual) showToast('ยังส่งไม่ได้ ลองใหม่อีกครั้ง'); return; }
       var rec=items[i++];
       var p=Object.assign({},rec.payload,{queued:true,client_time:rec.client_time,client_uid:rec.uid});
       return apiPost(p).then(function(res){
@@ -1491,7 +1491,7 @@ function OFF_sync(manual){
           return step(); // อื่น ๆ: เก็บไว้ลองใหม่รอบหน้า
         }
         var after=(rec.photos&&rec.photos.length)?OFF_uploadPhotos(rec):Promise.resolve();
-        return after.then(function(){ return OFF_del(rec.uid); }).then(function(){ OFF_badge('กำลังส่ง...'); return step(); });
+        return after.then(function(){ return OFF_del(rec.uid); }).then(function(){ _sent++; OFF_badge('กำลังส่ง...'); return step(); });
       }).catch(function(){ OFF_syncing=false; OFF_badge(); }); // เน็ตหลุด → หยุด ไว้ลองใหม่
     }
     return step();
