@@ -296,6 +296,7 @@ body{background:#E8E8E8;display:flex;justify-content:center;align-items:flex-sta
         <div class="blocked-hint" id="blocked-hint">ไปที่แท็งค์เดิม → สแกน QR → กด ออกงาน</div>
       </div>
 
+      <div id="pending-main" style="margin:8px 14px 12px;display:none;"></div>
       <div class="slabel" id="lbl-action">เลือกสถานะ</div>
       <div class="action-row">
         <button class="btn-in" id="btn-in" onclick="selAction('in')">
@@ -1069,6 +1070,7 @@ async function submitUpdateProcess(newProcess){
 }
 
 function goMainScreen(){
+  try{ OFF_badge(); }catch(e){}
   sp=null; sa=null; spSel=[]; procLevel='main'; activeMainIdx=null;
   capturedPhotos=[];
   isBlocked=false;
@@ -1498,21 +1500,27 @@ function OFF_sync(manual){
 
 function OFF_badge(txt){
   OFF_all().then(function(_it){ var n=_it.length; var _bk=_it.filter(function(x){return x.blocked;}).length;
-    var el=document.getElementById('off-badge');
-    if(!el){ el=document.createElement('div'); el.id='off-badge'; el.style.cssText='position:fixed;left:0;right:0;bottom:0;z-index:9000;display:none;align-items:center;justify-content:space-between;gap:10px;padding:10px 14px;background:#1c2230;border-top:1px solid rgba(255,255,255,.12);color:#fff;font-size:14px;'; document.body.appendChild(el); }
+    var el=document.getElementById('pending-main');
+    if(!el) return;
     if(n>0){
-      el.style.display='flex';
-      el.innerHTML='<span>📡 ค้างส่ง '+n+' รายการ'+(_bk?(' <span style="color:#ffb300">⚠ '+_bk+' ติดงานค้าง</span>'):'')+(txt?(' · '+txt):'')+'</span>';
-      if(!txt){ var b=document.createElement('button'); b.textContent='ส่งขึ้นระบบ'; b.style.cssText='background:#2e7d32;color:#fff;border:none;border-radius:8px;padding:8px 14px;font-size:14px;font-weight:bold;'; b.onclick=function(){ OFF_sync(true); }; el.appendChild(b); }
-    } else { el.style.display='none'; }
+      el.style.display='block';
+      var warn=_bk?(' <span style="color:#ffb300">⚠ '+_bk+' ติดงานค้าง</span>'):'';
+      el.innerHTML='<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;background:#1c2230;border:1px solid rgba(255,255,255,.12);border-radius:12px;padding:10px 14px;">'+
+        '<span style="font-size:13px;color:#fff;">📡 ค้างส่ง '+n+' รายการ'+warn+(txt?(' · '+txt):'')+'</span>'+
+        (txt?'':'<button id="pending-send" style="background:#2e7d32;color:#fff;border:none;border-radius:8px;padding:7px 14px;font-size:13px;font-weight:bold;white-space:nowrap;">ส่งขึ้นระบบ</button>')+
+        '</div>';
+      var b=document.getElementById('pending-send'); if(b) b.onclick=function(){ OFF_sync(true); };
+    } else { el.style.display='none'; el.innerHTML=''; }
   });
 }
 
 function OFF_savedScreen(d, action, procName, today, now){
   if(action==='CHECK_IN'){ try{ openJobProc=procName; }catch(e){} }
-  showToast('✅ บันทึกออฟไลน์แล้ว — จะส่งขึ้นระบบอัตโนมัติเมื่อมีเน็ต');
+  var fake=(action==='CHECK_IN')?{ok:true,action:'CHECK_IN',time_in:now}:{ok:true,action:'CHECK_OUT',time_out:now};
+  try{ showSuccess(fake, today, now, procName, d); }catch(e){}   // ★ ไปหน้าสิ้นสุดเหมือนปกติ
+  try{ var ps=document.getElementById('photo-status'); if(ps){ ps.textContent='📸 บันทึกรูปไว้ จะอัปโหลดเมื่อมีเน็ต'; ps.style.color='var(--amber)'; } }catch(e){}
+  try{ var sb=document.getElementById('suc-sub'); if(sb){ sb.textContent='✅ บันทึกออฟไลน์แล้ว · จะส่งขึ้นระบบเมื่อมีเน็ต'; } }catch(e){}
   OFF_badge();
-  setTimeout(function(){ try{ goMainScreen(); }catch(e){} }, 1500);
 }
 
 if('serviceWorker' in navigator){ window.addEventListener('load',function(){ navigator.serviceWorker.register('sw.js').catch(function(){}); }); }
