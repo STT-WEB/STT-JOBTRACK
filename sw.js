@@ -4,7 +4,7 @@
        (สำคัญมาก: ต้องเก็บทับคีย์เดียวเสมอ ไม่งั้นออฟไลน์ติดหน้าเวอร์ชันเก่า)
      - ไม่มีเน็ต: เสิร์ฟหน้าเว็บตัวล่าสุดที่ cache ไว้
    ★ ห้าม cache การเรียก API ของ Apps Script (script.google.com) — ปล่อยวิ่งเน็ตปกติ */
-const CACHE = 'jobtrack-v3';
+const CACHE = 'jobtrack-v4';
 const PAGE = 'job_checkin_app.html';
 
 self.addEventListener('install', function (e) {
