@@ -891,7 +891,7 @@ function getMyRecords(data){
     var emp;
     if(data.target_emp){
       var role=empRoleByLineId_(data.line_id);
-      if(!role.approver) return {ok:false, message:'ไม่มีสิทธิ์ดูข้อมูลพนักงานอื่น'};
+      if(!(role.admin||role.hr)) return {ok:false, message:'ไม่มีสิทธิ์ดูข้อมูลพนักงานอื่น'};
       emp=String(data.target_emp).trim();
     } else {
       data = applyLiveIdentity_(data);
@@ -937,7 +937,7 @@ function empRoleByLineId_(lineId){
 function searchEmployees(data){
   try{
     var role=empRoleByLineId_(data.line_id);
-    if(!role.approver) return {ok:false, message:'ไม่มีสิทธิ์'};
+    if(!(role.admin||role.hr)) return {ok:false, message:'ไม่มีสิทธิ์'};
     var q=String(data.q||'').trim().toLowerCase();
     var sh=SpreadsheetApp.openById(DATA_SHEET_ID).getSheetByName(EMP_LIST_SHEET);
     if(!sh) return {ok:true, emps:[]};
