@@ -442,6 +442,9 @@ function dispatch(data) {
   if (action==='EMP_SEARCH')         return searchEmployees(data);
   if (action==='WHO_AM_I')           return whoAmI(data);
   if (action==='SUBMIT_EDIT_REQUEST')return submitEditRequest(data);
+  if (action==='LIST_REQUESTS')      return listRequests(data);
+  if (action==='APPROVE_REQUEST')    return approveRequest(data);
+  if (action==='REJECT_REQUEST')     return rejectRequest(data);
   if (action==='REGISTER_EMPLOYEE') return registerEmployeeByCode(data.lineId,data.empId,data.lineName||'');
   if (action==='LINE_CALLBACK')     return handleLineCallback(data);
   return {ok:true,status:'JOBTRACK v3.2 running ✅'};
@@ -513,9 +516,11 @@ function appendRowSafe_(sheet, row) {
 function doCheckIn(data) {
   var _now=(data.queued&&data.client_time)?new Date(Number(data.client_time)):new Date();   // ★ offline: ใช้เวลาจริงตอนสแกน
   if(data.queued&&data.client_uid){ var _dup=findByUid_(data.client_uid); if(_dup) return {ok:true,action:'CHECK_IN',dup:true,time_in:_dup.time_in,date:_dup.date}; }  // ★ กันบันทึกซ้ำตอน sync
-  // ตรวจงานค้างก่อนเข้าล็อก — ส่วนนี้อ่านอย่างเดียวและช้า ไม่ควรถือล็อกไว้
-  var status=checkOpenJob(data.emp_id);
-  if (status.hasOpen) return {ok:false,blocked:true,message:'OPEN_JOB_EXISTS',openJob:status.openJob};
+  // ตรวจงานค้างก่อนเข้าล็อก — ข้ามถ้า force (อนุมัติย้อนหลัง)
+  if(!data.force){
+    var status=checkOpenJob(data.emp_id);
+    if (status.hasOpen) return {ok:false,blocked:true,message:'OPEN_JOB_EXISTS',openJob:status.openJob};
+  }
   var sheet=getJobLogSheet(); var now=_now;
   // ★ เก็บ "เวลาจริง" ลงชีต ไม่ปัดตั้งแต่ตอนสแกน
   //   ของเดิมปัดแล้วเขียนทับเวลาจริงทิ้งเลย พอ HR เปิดคอลัมน์ C มาก็เห็นแต่เวลาที่ปัดแล้ว
@@ -891,8 +896,9 @@ function getMyRecords(data){
     var emp;
     if(data.target_emp){
       var role=empRoleByLineId_(data.line_id);
-      if(!(role.admin||role.hr)) return {ok:false, message:'ไม่มีสิทธิ์ดูข้อมูลพนักงานอื่น'};
+      if(!role.approver) return {ok:false, message:'ไม่มีสิทธิ์ดูข้อมูลพนักงานอื่น'};
       emp=String(data.target_emp).trim();
+      if(role.scope==='dept'){ var _td=empDeptMap_()[emp]||''; if(!deptMatch_(role.approveDept,_td)) return {ok:false, message:'อยู่นอกแผนกที่ดูแล'}; }
     } else {
       data = applyLiveIdentity_(data);
       emp = String(data.emp_id||'').trim();
@@ -919,52 +925,140 @@ function getMyRecords(data){
   }catch(e){ return {ok:false, message:String(e)}; }
 }
 
+function reqEpoch_(dateStr, hhmm){
+  dateStr=String(dateStr||'').trim(); var y,m,d;
+  if(dateStr.indexOf('-')>=0){ var p=dateStr.split('-'); y=+p[0]; m=+p[1]; d=+p[2]; }
+  else { var q=dateStr.split('/'); d=+q[0]; m=+q[1]; y=+q[2]; if(y>2400) y-=543; }
+  var t=String(hhmm||'').split(':'); var hh=+t[0]||0, mi=+t[1]||0;
+  return Date.UTC(y||2026,(m||1)-1,d||1,hh-7,mi,0);   // Asia/Bangkok = UTC+7
+}
+function jobNameByCode_(code){ try{ code=String(code||'').trim(); if(!code)return ''; var sh=SpreadsheetApp.openById(DATA_SHEET_ID).getSheetByName('Job_List'); var last=sh.getLastRow(); var v=sh.getRange(1,2,last,2).getValues(); for(var i=1;i<v.length;i++){ if(String(v[i][0]).trim()===code) return String(v[i][1]||'').trim(); } }catch(e){} return ''; }
+function empInfoById_(empId){ try{ empId=String(empId||'').trim(); var sh=SpreadsheetApp.openById(DATA_SHEET_ID).getSheetByName(EMP_LIST_SHEET); var v=sh.getDataRange().getValues(); for(var i=1;i<v.length;i++){ if(String(v[i][0]).trim()===empId) return {name:String(v[i][1]||'').trim(), dept:String(v[i][2]||'').trim()}; } }catch(e){} return {name:'',dept:''}; }
+function whoName_(lineId){ try{ var g=getEmployeeByLineId(lineId); return g?(g.empName+' ('+g.empId+')'):String(lineId); }catch(e){ return String(lineId); } }
+function deleteSessionRows_(sh, session){ if(!session) return; var v=sh.getDataRange().getValues(); for(var i=v.length-1;i>=1;i--){ if(String(v[i][COL.SESSION]||'').trim()===String(session).trim()) sh.deleteRow(i+1); } }
+
+function applyRequest_(req){
+  var t=String(req.req_type||''); var emp=String(req.emp_id||'').trim();
+  var info=empInfoById_(emp); var empName=req.emp_name||info.name; var empDept=info.dept;
+  var jobId,jobName,proc,date,tin,tout;
+  if(t==='add'){
+    jobId=String(req.new_job||''); jobName=jobNameByCode_(jobId)||jobId; proc=String(req.new_proc||'');
+    date=String(req.new_date||''); tin=String(req.new_in||''); tout=String(req.new_out||'');
+  } else {
+    var ss=SpreadsheetApp.openById(LOG_SHEET_ID); var sh=ss.getSheetByName(String(req.ref_sheet||'')); if(!sh) throw new Error('ไม่พบชีต '+req.ref_sheet);
+    var rrow=Number(req.ref_row); var rv=sh.getRange(rrow,1,1,sh.getLastColumn()).getValues()[0];
+    var refSession=String(rv[COL.SESSION]||'').trim();
+    date=String(rv[COL.DATE]); jobId=String(rv[COL.JOB_ID]); jobName=String(rv[COL.JOB_NAME]); proc=String(rv[COL.PROC_SUB]);
+    tin=timeToString(rv[COL.TIME_IN]); tout=timeToString(rv[COL.TIME_OUT]);
+    if(t==='edit'){ if(req.new_in)tin=String(req.new_in); if(req.new_out)tout=String(req.new_out); }
+    if(t==='fix'){ if(req.new_job){ jobId=String(req.new_job); jobName=jobNameByCode_(jobId)||jobId; } if(req.new_proc)proc=String(req.new_proc); }
+    deleteSessionRows_(sh, refSession);
+  }
+  if(!tin) throw new Error('ไม่มีเวลาเข้า');
+  var uid='REQ-'+String(req.id||'')+'-'+Math.floor(Math.random()*9000+1000);
+  doCheckIn({emp_id:emp,emp_name:empName,emp_dept:empDept,job_id:jobId,job_name:jobName,process:proc,lang:'th',queued:true,client_time:reqEpoch_(date,tin),client_uid:uid,force:true});
+  if(tout && tout!=='-' && tout!=='\u2014'){ doCheckOut({emp_id:emp,job_id:jobId,process:proc,queued:true,client_time:reqEpoch_(date,tout)}); }
+  return true;
+}
+
+function listRequests(data){
+  var role=empRoleByLineId_(data.line_id);
+  if(!role.approver) return {ok:false, message:'ไม่มีสิทธิ์'};
+  var dmap=empDeptMap_(); var jarr=getJobsCached_(); var jmap={}; for(var k=0;k<jarr.length;k++) jmap[jarr[k][0]]=jarr[k][1];
+  var sh=getEditReqSheet_(); var v=sh.getDataRange().getValues(); var out=[], depts={};
+  for(var i=v.length-1;i>=1 && out.length<200;i--){ var r=v[i];
+    var emp=String(r[2]); var edept=dmap[emp]||'';
+    if(role.scope==='dept' && !deptMatch_(role.approveDept, edept)) continue;
+    if(edept) depts[edept]=1;
+    var jc=String(r[8]||r[12]||'').trim();
+    out.push({row:i+1,id:String(r[0]),date:String(r[1]),emp_id:emp,emp_name:String(r[3]),emp_dept:edept,
+      req_type:String(r[5]),ref_sheet:String(r[6]),ref_row:String(r[7]),
+      old_job:String(r[8]),old_proc:String(r[9]),old_in:String(r[10]),old_out:String(r[11]),
+      new_job:String(r[12]),new_proc:String(r[13]),new_date:String(r[14]),new_in:String(r[15]),new_out:String(r[16]),
+      job_name:(jmap[jc]||''),
+      reason:String(r[17]),status:String(r[18]),eng_by:String(r[19]),hr_by:String(r[21])});
+  }
+  return {ok:true, requests:out, role:role, depts:Object.keys(depts).sort()};
+}
+function reqObj_(v){ return {id:String(v[0]),emp_id:String(v[2]),emp_name:String(v[3]),req_type:String(v[5]),ref_sheet:String(v[6]),ref_row:String(v[7]),old_job:String(v[8]),old_proc:String(v[9]),old_in:String(v[10]),old_out:String(v[11]),new_job:String(v[12]),new_proc:String(v[13]),new_date:String(v[14]),new_in:String(v[15]),new_out:String(v[16])}; }
+function approveRequest(data){
+  var role=empRoleByLineId_(data.line_id);
+  if(!role.approver) return {ok:false, message:'ไม่มีสิทธิ์'};
+  var sh=getEditReqSheet_(); var row=Number(data.row);
+  var v=sh.getRange(row,1,1,24).getValues()[0]; var status=String(v[18]);
+  var empDept=empDeptMap_()[String(v[2]).trim()]||'';
+  if(role.scope==='dept' && !deptMatch_(role.approveDept, empDept)) return {ok:false, message:'อยู่นอกแผนกที่ดูแล'};
+  var who=whoName_(data.line_id), now=new Date().toLocaleString('th-TH');
+  if(status==='รอ Engineer'){
+    if(!(role.admin || (role.approveDept && deptMatch_(role.approveDept, empDept)))) return {ok:false, message:'ต้องเป็นหัวหน้าแผนก/แอดมิน'};
+    sh.getRange(row,20).setValue(who); sh.getRange(row,21).setValue(now); sh.getRange(row,19).setValue('รอ HR');
+    return {ok:true, status:'รอ HR'};
+  }
+  if(status==='รอ HR'){
+    if(!(role.admin||role.hr)) return {ok:false, message:'ต้องเป็น HR/แอดมิน'};
+    try{ applyRequest_(reqObj_(v)); }catch(e){ return {ok:false, message:'เขียนลง Job_Log ไม่สำเร็จ: '+e}; }
+    sh.getRange(row,22).setValue(who); sh.getRange(row,23).setValue(now); sh.getRange(row,19).setValue('อนุมัติแล้ว');
+    return {ok:true, status:'อนุมัติแล้ว'};
+  }
+  return {ok:false, message:'สถานะนี้อนุมัติไม่ได้ ('+status+')'};
+}
+function rejectRequest(data){
+  var role=empRoleByLineId_(data.line_id);
+  if(!role.approver) return {ok:false, message:'ไม่มีสิทธิ์'};
+  var sh=getEditReqSheet_(); var row=Number(data.row);
+  sh.getRange(row,19).setValue('ปฏิเสธ'); sh.getRange(row,24).setValue(whoName_(data.line_id)+': '+String(data.note||''));
+  return {ok:true, status:'ปฏิเสธ'};
+}
+
 function whoAmI(data){
   var g=getEmployeeByLineId(data.line_id)||{};
   return {ok:true, role:empRoleByLineId_(data.line_id), emp:{empId:String(g.empId||''),empName:String(g.empName||''),empDept:String(g.empDept||''),empRole:String(g.empRole||''),empDeptMain:String(g.empDeptMain||'')}};
 }
+function deptMatch_(a,b){ a=String(a||'').trim().toUpperCase(); b=String(b||'').trim().toUpperCase(); return !!(a&&b&&(b.indexOf(a)>=0||a.indexOf(b)>=0)); }
 function empRoleByLineId_(lineId){
-  var r={admin:false, hr:false, eng:false, approver:false};
+  var r={admin:false, hr:false, eng:false, approver:false, approveDept:'', scope:'self'};
   if(!lineId) return r;
   try{
-    var g=getEmployeeByLineId(lineId); if(!g) return r;
-    var all=String(g.empDept||'')+' '+String(g.empDeptMain||'')+' '+String(g.empRole||'');
-    var U=all.toUpperCase();
-    r.hr    = U.indexOf('HR')>=0 || U.indexOf('ADMIN')>=0;
-    r.eng   = U.indexOf('ENGINEER')>=0 || all.indexOf('วิศวกร')>=0;
-    r.admin = all.indexOf('กรรมการ')>=0 || all.indexOf('บริหาร')>=0 || U.indexOf('OWNER')>=0;
-    r.approver = r.admin||r.hr||r.eng;
+    var sh=SpreadsheetApp.openById(DATA_SHEET_ID).getSheetByName(EMP_LIST_SHEET);
+    var v=sh.getDataRange().getValues();
+    for(var i=1;i<v.length;i++){
+      if(String(v[i][3]).trim()===String(lineId).trim()){
+        var deptJ=String(v[i][9]||''), deptC=String(v[i][2]||''), role=String(v[i][4]||''), appr=String(v[i][10]||'').trim();
+        var raw=deptJ+' '+deptC+' '+role, U=raw.toUpperCase();
+        r.hr = U.indexOf('HR')>=0 || U.indexOf('ADMIN')>=0;
+        r.admin = raw.indexOf('กรรมการ')>=0 || raw.indexOf('บริหาร')>=0 || U.indexOf('OWNER')>=0;
+        if(appr){ r.approveDept=appr.replace(/approver/ig,'').replace(/approve/ig,'').trim(); r.eng=true; }
+        break;
+      }
+    }
+    if(r.admin||r.hr){ r.scope='all'; r.approver=true; }
+    else if(r.approveDept){ r.scope='dept'; r.approver=true; }
   }catch(e){}
   return r;
 }
-
+function empDeptMap_(){
+  var m={};
+  try{ var sh=SpreadsheetApp.openById(DATA_SHEET_ID).getSheetByName(EMP_LIST_SHEET); var v=sh.getRange(1,1,sh.getLastRow(),10).getValues();
+    for(var i=1;i<v.length;i++){ var c=String(v[i][0]||'').trim(); if(c) m[c]=String(v[i][9]||'').trim(); } }catch(e){}
+  return m;
+}
 function searchEmployees(data){
   try{
     var role=empRoleByLineId_(data.line_id);
-    if(!(role.admin||role.hr)) return {ok:false, message:'ไม่มีสิทธิ์'};
+    if(!role.approver) return {ok:false, message:'ไม่มีสิทธิ์'};
     var q=String(data.q||'').trim().toLowerCase();
     var sh=SpreadsheetApp.openById(DATA_SHEET_ID).getSheetByName(EMP_LIST_SHEET);
     if(!sh) return {ok:true, emps:[]};
-    var v=sh.getDataRange().getValues(), out=[];
-    for(var i=1;i<v.length && out.length<50;i++){
-      var code=String(v[i][0]||'').trim(), name=String(v[i][1]||'').trim(), dep=String(v[i][2]||'').trim();
+    var v=sh.getDataRange().getValues(), out=[], deptSet={};
+    for(var i=1;i<v.length && out.length<200;i++){
+      var code=String(v[i][0]||'').trim(), name=String(v[i][1]||'').trim(), dep=String(v[i][9]||'').trim();
       if(!code || code==='รหัสพนักงาน') continue;
+      if(role.scope==='dept' && !deptMatch_(role.approveDept, dep)) continue;
+      if(dep) deptSet[dep]=1;
       if(!q || code.toLowerCase().indexOf(q)>=0 || name.toLowerCase().indexOf(q)>=0) out.push({code:code, name:name, dept:dep});
     }
-    return {ok:true, emps:out, role:role};
+    return {ok:true, emps:out, role:role, depts:Object.keys(deptSet).sort()};
   }catch(e){ return {ok:false, message:String(e)}; }
-}
-
-function getJobsCached_(){
-  var c=CacheService.getScriptCache(), z=c.get('joblist_gz');
-  if(z){ try{ var blob=Utilities.newBlob(Utilities.base64Decode(z),'application/x-gzip'); return JSON.parse(Utilities.ungzip(blob).getDataAsString()); }catch(e){} }
-  var sh=SpreadsheetApp.openById(DATA_SHEET_ID).getSheetByName('Job_List');
-  if(!sh) return [];
-  var last=sh.getLastRow(); if(last<2) return [];
-  var v=sh.getRange(1,2,last,2).getValues(), arr=[];   // อ่านเฉพาะ B(code),C(name)
-  for(var i=1;i<v.length;i++){ var code=String(v[i][0]||'').trim(); if(!code||code==='Job Code')continue; var name=String(v[i][1]||'').trim(); if(name.length>45)name=name.substring(0,45); arr.push([code,name]); }
-  try{ var gz=Utilities.gzip(Utilities.newBlob(JSON.stringify(arr))); c.put('joblist_gz', Utilities.base64Encode(gz.getBytes()), 21600); }catch(e){}
-  return arr;
 }
 function searchJobs(data){
   try{
