@@ -1392,6 +1392,12 @@ function isApprover(u){
   if(all.indexOf('กรรมการ')>=0||all.indexOf('บริหาร')>=0||U.indexOf('OWNER')>=0) return true;
   return false;
 }
+function canSeeAll(u){
+  u=u||(typeof _user!=='undefined'?_user:null); if(!u) return false;
+  var all=String(u.empDept||'')+' '+String(u.empDeptMain||'')+' '+String(u.empRole||'');
+  var U=all.toUpperCase();
+  return (U.indexOf('HR')>=0||U.indexOf('ADMIN')>=0||all.indexOf('กรรมการ')>=0||all.indexOf('บริหาร')>=0||U.indexOf('OWNER')>=0);
+}
 function showHome(user){
   document.getElementById('main').style.display='none';
   var h=document.getElementById('home'); if(!h) return;
@@ -1400,7 +1406,7 @@ function showHome(user){
   var dp=document.getElementById('home-dept'); if(dp) dp.textContent=(user.empDept||'')+(user.empRole?' · '+user.empRole:'');
   var av=document.getElementById('home-av'); if(av){ if(user.pictureUrl) av.innerHTML='<img src="'+user.pictureUrl+'" style="width:100%;height:100%;object-fit:cover;">'; else av.textContent=(user.empName||user.displayName||'?').charAt(0); }
   var b=document.getElementById('home-approve-btn'); if(b) b.style.display=isApprover(user)?'flex':'none';
-  var eb=document.getElementById('home-emp-btn'); if(eb) eb.style.display=isApprover(user)?'flex':'none';
+  var eb=document.getElementById('home-emp-btn'); if(eb) eb.style.display=canSeeAll(user)?'flex':'none';
 }
 var MYREC=[];
 var RQ_INP='width:100%;padding:10px;border:1px solid #DDD;border-radius:9px;font-size:14px;font-family:inherit;margin-top:3px;';
