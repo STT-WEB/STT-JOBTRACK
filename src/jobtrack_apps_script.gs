@@ -961,6 +961,10 @@ function applyRequest_(req){
   return true;
 }
 
+function clean_(v){
+  if(v instanceof Date){ var y=v.getFullYear(); if(y<1950) return Utilities.formatDate(v,'Asia/Bangkok','HH:mm'); return Utilities.formatDate(v,'Asia/Bangkok','dd/MM/yyyy'); }
+  return String(v==null?'':v);
+}
 function listRequests(data){
   var role=empRoleByLineId_(data.line_id);
   if(!role.approver) return {ok:false, message:'ไม่มีสิทธิ์'};
@@ -973,14 +977,14 @@ function listRequests(data){
     var jc=String(r[8]||r[12]||'').trim();
     out.push({row:i+1,id:String(r[0]),date:String(r[1]),emp_id:emp,emp_name:String(r[3]),emp_dept:edept,
       req_type:String(r[5]),ref_sheet:String(r[6]),ref_row:String(r[7]),
-      old_job:String(r[8]),old_proc:String(r[9]),old_in:String(r[10]),old_out:String(r[11]),
-      new_job:String(r[12]),new_proc:String(r[13]),new_date:String(r[14]),new_in:String(r[15]),new_out:String(r[16]),
+      old_job:String(r[8]),old_proc:String(r[9]),old_in:clean_(r[10]),old_out:clean_(r[11]),
+      new_job:String(r[12]),new_proc:String(r[13]),new_date:clean_(r[14]),new_in:clean_(r[15]),new_out:clean_(r[16]),
       job_name:(jmap[jc]||''),
       reason:String(r[17]),status:String(r[18]),eng_by:String(r[19]),hr_by:String(r[21])});
   }
   return {ok:true, requests:out, role:role, depts:Object.keys(depts).sort()};
 }
-function reqObj_(v){ return {id:String(v[0]),emp_id:String(v[2]),emp_name:String(v[3]),req_type:String(v[5]),ref_sheet:String(v[6]),ref_row:String(v[7]),old_job:String(v[8]),old_proc:String(v[9]),old_in:String(v[10]),old_out:String(v[11]),new_job:String(v[12]),new_proc:String(v[13]),new_date:String(v[14]),new_in:String(v[15]),new_out:String(v[16])}; }
+function reqObj_(v){ return {id:String(v[0]),emp_id:String(v[2]),emp_name:String(v[3]),req_type:String(v[5]),ref_sheet:String(v[6]),ref_row:String(v[7]),old_job:String(v[8]),old_proc:String(v[9]),old_in:clean_(v[10]),old_out:clean_(v[11]),new_job:String(v[12]),new_proc:String(v[13]),new_date:clean_(v[14]),new_in:clean_(v[15]),new_out:clean_(v[16])}; }
 function approveRequest(data){
   var role=empRoleByLineId_(data.line_id);
   if(!role.approver) return {ok:false, message:'ไม่มีสิทธิ์'};
@@ -1112,6 +1116,9 @@ function submitEditRequest(data){
       String(data.old_job||''), String(data.old_proc||''), String(data.old_in||''), String(data.old_out||''),
       String(data.new_job||''), String(data.new_proc||''), String(data.new_date||''), String(data.new_in||''), String(data.new_out||''),
       String(data.reason||''), 'รอ Engineer', '','','','','']);
+    var _rr=sh.getLastRow();
+    sh.getRange(_rr,11,1,2).setNumberFormat('@').setValues([[String(data.old_in||''),String(data.old_out||'')]]);
+    sh.getRange(_rr,15,1,3).setNumberFormat('@').setValues([[String(data.new_date||''),String(data.new_in||''),String(data.new_out||'')]]);
     return {ok:true, request_id:id};
   }catch(e){ return {ok:false, message:String(e)}; }
 }
