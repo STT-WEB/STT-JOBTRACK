@@ -438,6 +438,9 @@ function dispatch(data) {
   if (action==='SAVE_PHOTO_URLS')   return doSavePhotoUrls(data);
   if (action==='UPLOAD_PHOTOS')     return doUploadPhotos(data);
   if (action==='MY_RECORDS')         return getMyRecords(data);
+  if (action==='JOB_SEARCH')         return searchJobs(data);
+  if (action==='EMP_SEARCH')         return searchEmployees(data);
+  if (action==='WHO_AM_I')           return {ok:true, role:empRoleByLineId_(data.line_id)};
   if (action==='SUBMIT_EDIT_REQUEST')return submitEditRequest(data);
   if (action==='REGISTER_EMPLOYEE') return registerEmployeeByCode(data.lineId,data.empId,data.lineName||'');
   if (action==='LINE_CALLBACK')     return handleLineCallback(data);
@@ -885,9 +888,16 @@ var EDIT_REQ_SHEET = 'Edit_Requests';
 
 function getMyRecords(data){
   try{
-    data = applyLiveIdentity_(data);
-    var emp = String(data.emp_id||'').trim();
-    if(!emp && data.line_id){ var e=resolveEmpByLineId_(data.line_id); if(e) emp=e.empId; }
+    var emp;
+    if(data.target_emp){
+      var role=empRoleByLineId_(data.line_id);
+      if(!role.approver) return {ok:false, message:'ไม่มีสิทธิ์ดูข้อมูลพนักงานอื่น'};
+      emp=String(data.target_emp).trim();
+    } else {
+      data = applyLiveIdentity_(data);
+      emp = String(data.emp_id||'').trim();
+      if(!emp && data.line_id){ var e=resolveEmpByLineId_(data.line_id); if(e) emp=e.empId; }
+    }
     if(!emp) return {ok:false, message:'ไม่พบรหัสพนักงาน'};
     var ss=SpreadsheetApp.openById(LOG_SHEET_ID), cur=getJobLogSheet(), sheets=[cur];
     var prev=ss.getSheets().filter(function(sx){ return sx.getName().indexOf('Job_Log_')===0 && sx.getName()!==cur.getName(); });
@@ -900,12 +910,60 @@ function getMyRecords(data){
         var r=v[i];
         if(String(r[COL.EMP_ID]).trim()!==emp) continue;
         out.push({ sheet:sh.getName(), row:i+1, date:String(r[COL.DATE]),
-          job_id:String(r[COL.JOB_ID]), job_name:String(r[COL.JOB_NAME]), process:String(r[COL.PROC_SUB]),
+          job_id:String(r[COL.JOB_ID]), job_name:String(r[COL.JOB_NAME]), proc_main:String(r[COL.PROC_MAIN]), process:String(r[COL.PROC_SUB]),
           time_in:timeToString(r[COL.TIME_IN]), time_out:timeToString(r[COL.TIME_OUT]),
           status:String(r[COL.STATUS]), hours:String(r[COL.HOURS]), session:String(r[COL.SESSION]) });
       }
     }
     return {ok:true, emp_id:emp, records:out};
+  }catch(e){ return {ok:false, message:String(e)}; }
+}
+
+function empRoleByLineId_(lineId){
+  var r={admin:false, hr:false, eng:false, approver:false};
+  if(!lineId) return r;
+  try{
+    var g=getEmployeeByLineId(lineId); if(!g) return r;
+    var all=String(g.empDept||'')+' '+String(g.empDeptMain||'')+' '+String(g.empRole||'');
+    var U=all.toUpperCase();
+    r.hr    = U.indexOf('HR')>=0 || U.indexOf('ADMIN')>=0;
+    r.eng   = U.indexOf('ENGINEER')>=0 || all.indexOf('วิศวกร')>=0;
+    r.admin = all.indexOf('กรรมการ')>=0 || all.indexOf('บริหาร')>=0 || U.indexOf('OWNER')>=0;
+    r.approver = r.admin||r.hr||r.eng;
+  }catch(e){}
+  return r;
+}
+
+function searchEmployees(data){
+  try{
+    var role=empRoleByLineId_(data.line_id);
+    if(!role.approver) return {ok:false, message:'ไม่มีสิทธิ์'};
+    var q=String(data.q||'').trim().toLowerCase();
+    var sh=SpreadsheetApp.openById(DATA_SHEET_ID).getSheetByName(EMP_LIST_SHEET);
+    if(!sh) return {ok:true, emps:[]};
+    var v=sh.getDataRange().getValues(), out=[];
+    for(var i=1;i<v.length && out.length<50;i++){
+      var code=String(v[i][0]||'').trim(), name=String(v[i][1]||'').trim(), dep=String(v[i][2]||'').trim();
+      if(!code || code==='รหัสพนักงาน') continue;
+      if(!q || code.toLowerCase().indexOf(q)>=0 || name.toLowerCase().indexOf(q)>=0) out.push({code:code, name:name, dept:dep});
+    }
+    return {ok:true, emps:out, role:role};
+  }catch(e){ return {ok:false, message:String(e)}; }
+}
+
+function searchJobs(data){
+  try{
+    var q=String(data.q||'').trim().toLowerCase();
+    if(q.length<2) return {ok:true, jobs:[]};
+    var sh=SpreadsheetApp.openById(DATA_SHEET_ID).getSheetByName('Job_List');
+    if(!sh) return {ok:true, jobs:[]};
+    var v=sh.getDataRange().getValues(), out=[];
+    for(var i=1;i<v.length && out.length<25;i++){
+      var code=String(v[i][1]||'').trim(), name=String(v[i][2]||'').trim();
+      if(!code) continue;
+      if(code.toLowerCase().indexOf(q)>=0 || name.toLowerCase().indexOf(q)>=0) out.push({code:code, name:name});
+    }
+    return {ok:true, jobs:out};
   }catch(e){ return {ok:false, message:String(e)}; }
 }
 
