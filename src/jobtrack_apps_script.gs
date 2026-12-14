@@ -440,7 +440,7 @@ function dispatch(data) {
   if (action==='MY_RECORDS')         return getMyRecords(data);
   if (action==='JOB_SEARCH')         return searchJobs(data);
   if (action==='EMP_SEARCH')         return searchEmployees(data);
-  if (action==='WHO_AM_I')           return {ok:true, role:empRoleByLineId_(data.line_id)};
+  if (action==='WHO_AM_I')           return whoAmI(data);
   if (action==='SUBMIT_EDIT_REQUEST')return submitEditRequest(data);
   if (action==='REGISTER_EMPLOYEE') return registerEmployeeByCode(data.lineId,data.empId,data.lineName||'');
   if (action==='LINE_CALLBACK')     return handleLineCallback(data);
@@ -919,6 +919,10 @@ function getMyRecords(data){
   }catch(e){ return {ok:false, message:String(e)}; }
 }
 
+function whoAmI(data){
+  var g=getEmployeeByLineId(data.line_id)||{};
+  return {ok:true, role:empRoleByLineId_(data.line_id), emp:{empId:String(g.empId||''),empName:String(g.empName||''),empDept:String(g.empDept||''),empRole:String(g.empRole||''),empDeptMain:String(g.empDeptMain||'')}};
+}
 function empRoleByLineId_(lineId){
   var r={admin:false, hr:false, eng:false, approver:false};
   if(!lineId) return r;
