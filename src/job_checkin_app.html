@@ -273,6 +273,16 @@ body{background:#E8E8E8;display:flex;justify-content:center;align-items:flex-sta
   <div style="margin-top:16px;background:#0e1420;border:1px dashed rgba(255,255,255,.12);border-radius:14px;padding:14px;color:#8b92a5;font-size:13px;text-align:center;">📷 เข้างาน: สแกน QR ที่แท็งก์ด้วยกล้องมือถือ</div>
   <button onclick="logout()" style="width:100%;background:transparent;border:none;color:#5a6274;font-size:13px;margin-top:18px;cursor:pointer;">ออกจากระบบ</button>
 </div>
+<div id="myrec" style="display:none;min-height:100vh;">
+  <div style="background:#CC0000;color:#fff;padding:14px 16px;display:flex;align-items:center;gap:12px;">
+    <button onclick="backHome()" style="background:rgba(255,255,255,.2);border:none;color:#fff;border-radius:8px;width:36px;height:36px;font-size:20px;cursor:pointer;">&#8249;</button>
+    <div style="font-size:17px;font-weight:bold;">เวลางานของฉัน</div>
+  </div>
+  <div style="padding:14px 16px;">
+    <button onclick="openReqForm('add')" style="width:100%;background:#0055CC;color:#fff;border:none;border-radius:12px;padding:13px;font-size:15px;font-weight:bold;margin-bottom:14px;cursor:pointer;">&#10133; เพิ่มรายการที่ลืมบันทึก</button>
+    <div id="myrec-list"></div>
+  </div>
+</div>
 <div id="main">
     <div class="lang-bar">
       <button class="lang-btn active" onclick="setLang('th')">🇹🇭 ไทย</button>
@@ -1375,7 +1385,91 @@ function showHome(user){
   var av=document.getElementById('home-av'); if(av){ if(user.pictureUrl) av.innerHTML='<img src="'+user.pictureUrl+'" style="width:100%;height:100%;object-fit:cover;">'; else av.textContent=(user.empName||user.displayName||'?').charAt(0); }
   var b=document.getElementById('home-approve-btn'); if(b) b.style.display=isApprover(user)?'flex':'none';
 }
-function goMyRecords(){ showToast('กำลังพัฒนา — หน้าเวลางานของฉัน (สเต็ปถัดไป)'); }
+var MYREC=[];
+var RQ_INP='width:100%;padding:10px;border:1px solid #DDD;border-radius:9px;font-size:14px;font-family:inherit;margin-top:3px;';
+function rqEsc(x){ return String(x==null?'':x).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];}); }
+function rqTv(t){ t=String(t||''); return (t.length>=5 && t.indexOf(':')>=0)?t.substring(0,5):''; }
+function rqFld(label,inner){ return '<div style="margin-bottom:10px;"><div style="font-size:12px;color:#555;">'+label+'</div>'+inner+'</div>'; }
+function backHome(){ var m=document.getElementById('myrec'); if(m)m.style.display='none'; var h=document.getElementById('home'); if(h)h.style.display='block'; }
+function goMyRecords(){
+  var h=document.getElementById('home'); if(h)h.style.display='none';
+  var m=document.getElementById('myrec'); m.style.display='block';
+  var list=document.getElementById('myrec-list');
+  list.innerHTML='<div style="text-align:center;color:#888;padding:30px;">กำลังโหลด...</div>';
+  apiPost({action:'MY_RECORDS', emp_id:EMP_ID, line_id:LINE_UID}).then(function(res){
+    if(!res||res.ok===false){ list.innerHTML='<div style="text-align:center;color:#CC0000;padding:30px;">โหลดไม่สำเร็จ'+((res&&res.message)?(' — '+rqEsc(res.message)):'')+'</div>'; return; }
+    MYREC=res.records||[]; renderMyRecords();
+  }).catch(function(){ list.innerHTML='<div style="text-align:center;color:#CC0000;padding:30px;">โหลดไม่ได้ (ต้องมีเน็ต)</div>'; });
+}
+function renderMyRecords(){
+  var list=document.getElementById('myrec-list');
+  if(!MYREC.length){ list.innerHTML='<div style="text-align:center;color:#888;padding:30px;">ยังไม่มีรายการในรอบนี้</div>'; return; }
+  var h='';
+  for(var i=0;i<MYREC.length;i++){ var r=MYREC[i];
+    var open=(!r.time_out||r.time_out==='—'||r.time_out==='');
+    var stC=open?'#B85C00':'#00872A', stT=open?'⚠ ยังไม่ออกงาน':'เสร็จแล้ว';
+    h+='<div style="background:#fff;border:1px solid #EEE;border-radius:12px;padding:13px;margin-bottom:10px;box-shadow:0 1px 4px rgba(0,0,0,.05);">'
+      +'<div style="display:flex;justify-content:space-between;gap:8px;"><div style="font-weight:bold;color:#1A1A1A;font-size:14px;">'+rqEsc(r.job_id)+'</div><div style="font-size:12px;color:'+stC+';font-weight:bold;">'+stT+'</div></div>'
+      +'<div style="font-size:12px;color:#555;margin:3px 0;">'+rqEsc(r.job_name)+'</div>'
+      +'<div style="font-size:12px;color:#888;">'+rqEsc(r.process||'-')+'</div>'
+      +'<div style="display:flex;gap:16px;margin-top:6px;font-size:13px;color:#1A1A1A;flex-wrap:wrap;"><span>📅 '+rqEsc(r.date)+'</span><span>เข้า '+rqEsc(r.time_in||'—')+'</span><span>ออก '+rqEsc(r.time_out||'—')+'</span></div>'
+      +'<button onclick="openReqForm(\'edit\','+i+')" style="margin-top:10px;width:100%;background:#F5F5F5;border:1px solid #DDD;border-radius:9px;padding:9px;font-size:13px;color:#0055CC;font-weight:bold;cursor:pointer;">✏️ ขอแก้ไขรายการนี้</button>'
+      +'</div>';
+  }
+  list.innerHTML=h;
+}
+function rqToggle(){ var v=(document.querySelector('input[name=rq]:checked')||{}).value; var t=document.getElementById('rq-time'); if(t)t.style.display=(v==='fix')?'none':'block'; var jp=document.getElementById('rq-jp'); if(jp)jp.style.display=(v==='fix')?'block':'none'; }
+function closeReq(){ var o=document.getElementById('req-ov'); if(o)document.body.removeChild(o); }
+function openReqForm(mode, idx){
+  var rec=(mode==='edit' && typeof idx==='number')?MYREC[idx]:null;
+  var ov=document.createElement('div'); ov.id='req-ov';
+  ov.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:9600;display:flex;align-items:flex-start;justify-content:center;padding:18px;overflow:auto;';
+  var card=document.createElement('div');
+  card.style.cssText='background:#fff;border-radius:18px;padding:20px;width:100%;max-width:420px;color:#1A1A1A;margin:auto;';
+  var html='<div style="font-size:17px;font-weight:bold;margin-bottom:10px;">'+(mode==='add'?'เพิ่มรายการที่ลืมบันทึก':'ขอแก้ไขเวลางาน')+'</div>';
+  if(rec){
+    html+='<div style="background:#F5F5F5;border-radius:10px;padding:10px;margin-bottom:12px;font-size:12px;color:#555;">'+rqEsc(rec.job_id)+' · '+rqEsc(rec.process||'-')+'<br>'+rqEsc(rec.date)+' · เข้า '+rqEsc(rec.time_in||'—')+' ออก '+rqEsc(rec.time_out||'—')+'</div>';
+    html+='<div style="display:flex;gap:12px;margin-bottom:12px;font-size:14px;"><label style="flex:1;"><input type="radio" name="rq" value="edit" checked onchange="rqToggle()"> แก้เวลา</label><label style="flex:1;"><input type="radio" name="rq" value="fix" onchange="rqToggle()"> แก้จ๊อบ/process</label></div>';
+  }
+  html+='<div id="rq-time">';
+  if(mode==='add'){
+    html+=rqFld('วันที่','<input id="rq-date" type="date" style="'+RQ_INP+'">');
+    html+=rqFld('จ๊อบ (รหัส)','<input id="rq-job" type="text" placeholder="เช่น JT-66/0102" style="'+RQ_INP+'">');
+    html+=rqFld('Process','<input id="rq-proc" type="text" placeholder="เช่น A.7 ..." style="'+RQ_INP+'">');
+  }
+  html+=rqFld('เวลาเข้า','<input id="rq-in" type="time" value="'+(rec?rqTv(rec.time_in):'')+'" style="'+RQ_INP+'">');
+  html+=rqFld('เวลาออก','<input id="rq-out" type="time" value="'+(rec?rqTv(rec.time_out):'')+'" style="'+RQ_INP+'">');
+  html+='</div>';
+  if(rec){ html+='<div id="rq-jp" style="display:none;">'+rqFld('จ๊อบใหม่ (รหัส)','<input id="rq-njob" type="text" value="'+rqEsc(rec.job_id)+'" style="'+RQ_INP+'">')+rqFld('Process ใหม่','<input id="rq-nproc" type="text" value="'+rqEsc(rec.process)+'" style="'+RQ_INP+'">')+'</div>'; }
+  html+=rqFld('เหตุผล','<textarea id="rq-reason" rows="2" placeholder="บอกเหตุผลสั้นๆ" style="'+RQ_INP+'resize:none;"></textarea>');
+  html+='<div style="display:flex;gap:10px;margin-top:8px;"><button onclick="closeReq()" style="flex:1;background:#EEE;border:none;border-radius:10px;padding:12px;font-size:14px;cursor:pointer;">ยกเลิก</button><button id="rq-send" style="flex:2;background:#00872A;color:#fff;border:none;border-radius:10px;padding:12px;font-size:14px;font-weight:bold;cursor:pointer;">ส่งคำขอ</button></div>';
+  card.innerHTML=html; ov.appendChild(card); document.body.appendChild(ov);
+  document.getElementById('rq-send').onclick=function(){ submitReq(mode, rec); };
+}
+function submitReq(mode, rec){
+  var reason=((document.getElementById('rq-reason')||{}).value||'').trim();
+  if(!reason){ showToast('กรุณาใส่เหตุผล'); return; }
+  var p={action:'SUBMIT_EDIT_REQUEST', emp_id:EMP_ID, emp_name:EMP_NAME, line_id:LINE_UID, reason:reason};
+  if(mode==='add'){
+    p.req_type='add';
+    p.new_date=(document.getElementById('rq-date')||{}).value||'';
+    p.new_job=(document.getElementById('rq-job')||{}).value||'';
+    p.new_proc=(document.getElementById('rq-proc')||{}).value||'';
+    p.new_in=(document.getElementById('rq-in')||{}).value||'';
+    p.new_out=(document.getElementById('rq-out')||{}).value||'';
+    if(!p.new_job||!p.new_in){ showToast('กรอกจ๊อบและเวลาเข้าก่อน'); return; }
+  } else {
+    var v=(document.querySelector('input[name=rq]:checked')||{}).value||'edit';
+    p.ref_sheet=rec.sheet; p.ref_row=rec.row; p.old_job=rec.job_id; p.old_proc=rec.process; p.old_in=rec.time_in; p.old_out=rec.time_out;
+    if(v==='edit'){ p.req_type='edit'; p.new_in=(document.getElementById('rq-in')||{}).value||''; p.new_out=(document.getElementById('rq-out')||{}).value||''; }
+    else { p.req_type='fix'; p.new_job=(document.getElementById('rq-njob')||{}).value||''; p.new_proc=(document.getElementById('rq-nproc')||{}).value||''; }
+  }
+  var btn=document.getElementById('rq-send'); if(btn){ btn.disabled=true; btn.textContent='กำลังส่ง...'; }
+  apiPost(p).then(function(res){
+    if(res&&res.ok){ closeReq(); showToast('✅ ส่งคำขอแล้ว รอ Engineer อนุมัติ'); }
+    else { showToast((res&&res.message)||'ส่งไม่สำเร็จ'); if(btn){btn.disabled=false;btn.textContent='ส่งคำขอ';} }
+  }).catch(function(){ showToast('ส่งไม่ได้ (ต้องมีเน็ต)'); if(btn){btn.disabled=false;btn.textContent='ส่งคำขอ';} });
+}
 function goApprovals(){ showToast('กำลังพัฒนา — หน้าอนุมัติ (สเต็ปถัดไป)'); }
 
 function initUser() {

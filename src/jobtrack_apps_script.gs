@@ -437,6 +437,8 @@ function dispatch(data) {
   if (action==='UPDATE_PROCESS')    return doUpdateProcess(data);
   if (action==='SAVE_PHOTO_URLS')   return doSavePhotoUrls(data);
   if (action==='UPLOAD_PHOTOS')     return doUploadPhotos(data);
+  if (action==='MY_RECORDS')         return getMyRecords(data);
+  if (action==='SUBMIT_EDIT_REQUEST')return submitEditRequest(data);
   if (action==='REGISTER_EMPLOYEE') return registerEmployeeByCode(data.lineId,data.empId,data.lineName||'');
   if (action==='LINE_CALLBACK')     return handleLineCallback(data);
   return {ok:true,status:'JOBTRACK v3.2 running ✅'};
@@ -876,6 +878,69 @@ function getDayType(dateStr) {
 // ============================================================
 // LINE LOGIN
 // ============================================================
+/* ============================================================
+ * เวลางานของฉัน + คำขอแก้เวลา
+ * ============================================================ */
+var EDIT_REQ_SHEET = 'Edit_Requests';
+
+function getMyRecords(data){
+  try{
+    data = applyLiveIdentity_(data);
+    var emp = String(data.emp_id||'').trim();
+    if(!emp && data.line_id){ var e=resolveEmpByLineId_(data.line_id); if(e) emp=e.empId; }
+    if(!emp) return {ok:false, message:'ไม่พบรหัสพนักงาน'};
+    var ss=SpreadsheetApp.openById(LOG_SHEET_ID), cur=getJobLogSheet(), sheets=[cur];
+    var prev=ss.getSheets().filter(function(sx){ return sx.getName().indexOf('Job_Log_')===0 && sx.getName()!==cur.getName(); });
+    prev.sort(function(a,b){ return b.getName().localeCompare(a.getName()); });
+    if(prev.length) sheets.push(prev[0]);
+    var out=[];
+    for(var si=0; si<sheets.length && out.length<60; si++){
+      var sh=sheets[si], v=sh.getDataRange().getValues();
+      for(var i=v.length-1; i>=1 && out.length<60; i--){
+        var r=v[i];
+        if(String(r[COL.EMP_ID]).trim()!==emp) continue;
+        out.push({ sheet:sh.getName(), row:i+1, date:String(r[COL.DATE]),
+          job_id:String(r[COL.JOB_ID]), job_name:String(r[COL.JOB_NAME]), process:String(r[COL.PROC_SUB]),
+          time_in:timeToString(r[COL.TIME_IN]), time_out:timeToString(r[COL.TIME_OUT]),
+          status:String(r[COL.STATUS]), hours:String(r[COL.HOURS]), session:String(r[COL.SESSION]) });
+      }
+    }
+    return {ok:true, emp_id:emp, records:out};
+  }catch(e){ return {ok:false, message:String(e)}; }
+}
+
+function getEditReqSheet_(){
+  var ss=SpreadsheetApp.openById(DATA_SHEET_ID), sh=ss.getSheetByName(EDIT_REQ_SHEET);
+  if(!sh){
+    sh=ss.insertSheet(EDIT_REQ_SHEET);
+    sh.appendRow(['RequestID','วันที่ยื่น','รหัสพนักงาน','ชื่อ','LINE ID','ประเภท','อ้างอิงSheet','อ้างอิงRow',
+      'เดิม_จ๊อบ','เดิม_process','เดิม_เข้า','เดิม_ออก','ขอ_จ๊อบ','ขอ_process','ขอ_วันที่','ขอ_เข้า','ขอ_ออก',
+      'เหตุผล','สถานะ','Engineerโดย','Engineerเมื่อ','HRโดย','HRเมื่อ','หมายเหตุอนุมัติ']);
+    sh.setFrozenRows(1);
+  }
+  return sh;
+}
+
+function submitEditRequest(data){
+  try{
+    data = applyLiveIdentity_(data);
+    var emp=String(data.emp_id||'').trim();
+    if(!emp && data.line_id){ var e=resolveEmpByLineId_(data.line_id); if(e) emp=e.empId; }
+    if(!emp) return {ok:false, message:'ไม่พบรหัสพนักงาน'};
+    var t=String(data.req_type||'');
+    if(['add','edit','fix'].indexOf(t)<0) return {ok:false, message:'ประเภทคำขอไม่ถูกต้อง'};
+    if(!String(data.reason||'').trim()) return {ok:false, message:'กรุณาใส่เหตุผล'};
+    var sh=getEditReqSheet_();
+    var id='REQ-'+Utilities.formatDate(new Date(),'Asia/Bangkok','yyMMddHHmmss')+'-'+Math.floor(Math.random()*900+100);
+    sh.appendRow([id, new Date().toLocaleString('th-TH'), emp, String(data.emp_name||''), String(data.line_id||''),
+      t, String(data.ref_sheet||''), String(data.ref_row||''),
+      String(data.old_job||''), String(data.old_proc||''), String(data.old_in||''), String(data.old_out||''),
+      String(data.new_job||''), String(data.new_proc||''), String(data.new_date||''), String(data.new_in||''), String(data.new_out||''),
+      String(data.reason||''), 'รอ Engineer', '','','','','']);
+    return {ok:true, request_id:id};
+  }catch(e){ return {ok:false, message:String(e)}; }
+}
+
 function handleLineCallback(data) {
   try {
     if (!data.code) return {ok:false,message:'ไม่มี authorization code'};
