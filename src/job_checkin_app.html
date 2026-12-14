@@ -1610,8 +1610,6 @@ function rtRender(){
   var key={date:function(r){return rtDateKey(r.date);},job:function(r){return r.job_id||'';},dept:function(r){return r.proc_main||'';},proc:function(r){return r.process||'';},'in':function(r){return r.time_in||'';},out:function(r){return r.time_out||'';},status:function(r){return r.status||'';}}[RT.sortCol]||function(r){return '';};
   arr.sort(function(a,b){ var ka=key(a),kb=key(b); return (ka<kb?-1:ka>kb?1:0)*RT.sortDir; });
   RT.view=arr;
-  function ar(c){ return RT.sortCol===c?(RT.sortDir>0?' ▲':' ▼'):''; }
-  function th(c,label){ return '<th onclick="rtSort(\''+c+'\')" style="padding:9px 10px;white-space:nowrap;cursor:pointer;user-select:none;">'+label+ar(c)+'</th>'; }
   var monthOpts='<option value="">ทุกเดือน</option>';
   for(var i=0;i<mk.length;i++){ var p=mk[i].split('-'); monthOpts+='<option value="'+mk[i]+'"'+(RT.month===mk[i]?' selected':'')+'>'+p[1]+'/'+p[0]+'</option>'; }
   var ctrl='<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px;">'
@@ -1619,10 +1617,28 @@ function rtRender(){
     +'<input value="'+RT.q.replace(/"/g,'&quot;')+'" oninput="rtSetQ(this.value)" placeholder="ค้นหาจ๊อบ/process..." style="flex:1;min-width:140px;padding:9px;border:1px solid #DDD;border-radius:9px;font-size:13px;font-family:inherit;">'
     +'</div>';
   if(!arr.length){ RT.el.innerHTML=ctrl+'<div style="text-align:center;color:#888;padding:24px;">ไม่มีรายการ</div>'; return; }
+  var count='<div style="font-size:12px;color:#888;margin-bottom:6px;">'+arr.length+' รายการ</div>';
+  var isMobile=((window.innerWidth||document.documentElement.clientWidth||400)<640);
+  if(isMobile){
+    var cards='';
+    for(var m=0;m<arr.length;m++){ var r=arr[m];
+      var open=(!r.time_out||r.time_out==='—'||r.time_out===''); var stC=open?'#B85C00':'#00872A', stT=open?'⚠ ค้าง':'เสร็จ';
+      cards+='<div style="background:#fff;border:1px solid #EEE;border-radius:12px;padding:12px;margin-bottom:10px;box-shadow:0 1px 4px rgba(0,0,0,.05);">'
+        +'<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:5px;"><span style="font-weight:bold;color:#1A1A1A;font-size:14px;">'+rqEsc(r.job_id)+'</span><span style="font-size:12px;color:'+stC+';font-weight:bold;">'+stT+'</span></div>'
+        +'<div style="font-size:12px;color:#777;margin-bottom:5px;">📅 '+rqEsc(r.date)+' · แผนก '+rqEsc(r.proc_main||'-')+'</div>'
+        +'<div style="font-size:13px;color:#333;margin-bottom:7px;"><b>Process:</b> '+rqEsc(r.process||'-')+'</div>'
+        +'<div style="display:flex;gap:20px;font-size:14px;color:#1A1A1A;"><span>เข้า <b>'+rqEsc(r.time_in||'—')+'</b></span><span>ออก <b>'+rqEsc(r.time_out||'—')+'</b></span></div>'
+        +(RT.withEdit?('<button onclick="rtEdit('+m+')" style="margin-top:10px;width:100%;background:#0055CC;color:#fff;border:none;border-radius:8px;padding:10px;font-size:13px;font-weight:bold;cursor:pointer;">✏️ ขอแก้ไขรายการนี้</button>'):'')
+        +'</div>';
+    }
+    RT.el.innerHTML=ctrl+count+cards;
+    return;
+  }
+  function ar(c){ return RT.sortCol===c?(RT.sortDir>0?' ▲':' ▼'):''; }
+  function th(c,label){ return '<th onclick="rtSort(\''+c+'\')" style="padding:9px 10px;white-space:nowrap;cursor:pointer;user-select:none;">'+label+ar(c)+'</th>'; }
   var rows='';
   for(var j=0;j<arr.length;j++){ var r=arr[j];
-    var open=(!r.time_out||r.time_out==='—'||r.time_out==='');
-    var stC=open?'#B85C00':'#00872A', stT=open?'⚠ ค้าง':'เสร็จ';
+    var open=(!r.time_out||r.time_out==='—'||r.time_out===''); var stC=open?'#B85C00':'#00872A', stT=open?'⚠ ค้าง':'เสร็จ';
     rows+='<tr style="border-bottom:1px solid #EEE;">'
       +'<td style="padding:8px 10px;white-space:nowrap;">'+rqEsc(r.date)+'</td>'
       +'<td style="padding:8px 10px;white-space:nowrap;font-weight:bold;">'+rqEsc(r.job_id)+'</td>'
@@ -1634,11 +1650,7 @@ function rtRender(){
       +(RT.withEdit?('<td style="padding:8px 10px;"><button onclick="rtEdit('+j+')" style="background:#0055CC;color:#fff;border:none;border-radius:7px;padding:6px 10px;font-size:12px;white-space:nowrap;cursor:pointer;">✏️ แก้</button></td>'):'')
       +'</tr>';
   }
-  RT.el.innerHTML=ctrl+'<div style="font-size:12px;color:#888;margin-bottom:6px;">'+arr.length+' รายการ</div>'
-    +'<div style="overflow-x:auto;border:1px solid #EEE;border-radius:12px;"><table style="border-collapse:collapse;width:100%;font-size:13px;color:#1A1A1A;min-width:'+(RT.withEdit?'720':'640')+'px;">'
-    +'<thead><tr style="background:#F5F5F5;text-align:left;color:#555;">'+th('date','วันที่')+th('job','จ๊อบ')+th('dept','แผนก')+th('proc','Process')+th('in','เข้า')+th('out','ออก')+th('status','สถานะ')+(RT.withEdit?'<th style="padding:9px 10px;">แก้ไข</th>':'')+'</tr></thead>'
-    +'<tbody>'+rows+'</tbody></table></div>'
-    +'<div style="font-size:12px;color:#888;margin-top:8px;">\U0001f448 เลื่อนตารางซ้าย-ขวา · แตะหัวคอลัมน์เพื่อเรียงลำดับ</div>';
+  RT.el.innerHTML=ctrl+count+'<div style="overflow-x:auto;border:1px solid #EEE;border-radius:12px;"><table style="border-collapse:collapse;width:100%;font-size:13px;color:#1A1A1A;min-width:'+(RT.withEdit?'720':'640')+'px;"><thead><tr style="background:#F5F5F5;text-align:left;color:#555;">'+th('date','วันที่')+th('job','จ๊อบ')+th('dept','แผนก')+th('proc','Process')+th('in','เข้า')+th('out','ออก')+th('status','สถานะ')+(RT.withEdit?'<th style="padding:9px 10px;">แก้ไข</th>':'')+'</tr></thead><tbody>'+rows+'</tbody></table></div><div style="font-size:12px;color:#888;margin-top:8px;">แตะหัวคอลัมน์เพื่อเรียงลำดับ</div>';
 }
 function renderMyRecords(){
   var list=document.getElementById('myrec-list');
