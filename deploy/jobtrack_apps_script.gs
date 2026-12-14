@@ -1060,6 +1060,17 @@ function searchEmployees(data){
     return {ok:true, emps:out, role:role, depts:Object.keys(deptSet).sort()};
   }catch(e){ return {ok:false, message:String(e)}; }
 }
+function getJobsCached_(){
+  var c=CacheService.getScriptCache(), z=c.get('joblist_gz');
+  if(z){ try{ var blob=Utilities.newBlob(Utilities.base64Decode(z),'application/x-gzip'); return JSON.parse(Utilities.ungzip(blob).getDataAsString()); }catch(e){} }
+  var sh=SpreadsheetApp.openById(DATA_SHEET_ID).getSheetByName('Job_List');
+  if(!sh) return [];
+  var last=sh.getLastRow(); if(last<2) return [];
+  var v=sh.getRange(1,2,last,2).getValues(), arr=[];
+  for(var i=1;i<v.length;i++){ var code=String(v[i][0]||'').trim(); if(!code||code==='Job Code')continue; var name=String(v[i][1]||'').trim(); if(name.length>45)name=name.substring(0,45); arr.push([code,name]); }
+  try{ var gz=Utilities.gzip(Utilities.newBlob(JSON.stringify(arr))); c.put('joblist_gz', Utilities.base64Encode(gz.getBytes()), 21600); }catch(e){}
+  return arr;
+}
 function searchJobs(data){
   try{
     var q=String(data.q||'').trim().toLowerCase();
