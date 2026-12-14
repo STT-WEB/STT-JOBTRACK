@@ -502,6 +502,7 @@ function appendRowSafe_(sheet, row) {
   while (w.length < 29) w.push('');
   // ตั้งรูปแบบเป็นข้อความก่อนเขียน ค่าจะได้ไม่โดน Sheets แปลงเป็นเวลา/ตัวเลข
   // (นี่คือสาเหตุที่เวลาเข้าบางแถวขึ้น 8:00 ชิดขวา แทนที่จะเป็น 08:00 ชิดซ้าย)
+  sheet.getRange(r, COL.TIMESTAMP + 1).setNumberFormat('@STRING@');
   sheet.getRange(r, COL.TIME_IN + 1).setNumberFormat('@STRING@');
   sheet.getRange(r, COL.TIME_OUT + 1).setNumberFormat('@STRING@');
   sheet.getRange(r, COL.SESSION + 1).setNumberFormat('@STRING@');
@@ -955,7 +956,7 @@ function applyRequest_(req){
     deleteSessionRows_(sh, refSession);
   }
   if(!tin) throw new Error('ไม่มีเวลาเข้า');
-  var uid='REQ-'+String(req.id||'')+'-'+Math.floor(Math.random()*9000+1000);
+  var uid='REQ-'+String(req.id||'');   // ★ คงที่: apply ซ้ำ → dup guard จับ ไม่เขียนซ้ำ
   doCheckIn({emp_id:emp,emp_name:empName,emp_dept:empDept,job_id:jobId,job_name:jobName,process:proc,lang:'th',queued:true,client_time:reqEpoch_(date,tin),client_uid:uid,force:true});
   if(tout && tout!=='-' && tout!=='\u2014'){ doCheckOut({emp_id:emp,job_id:jobId,process:proc,queued:true,client_time:reqEpoch_(date,tout)}); }
   return true;
@@ -988,23 +989,28 @@ function reqObj_(v){ return {id:String(v[0]),emp_id:String(v[2]),emp_name:String
 function approveRequest(data){
   var role=empRoleByLineId_(data.line_id);
   if(!role.approver) return {ok:false, message:'ไม่มีสิทธิ์'};
-  var sh=getEditReqSheet_(); var row=Number(data.row);
-  var v=sh.getRange(row,1,1,24).getValues()[0]; var status=String(v[18]);
-  var empDept=empDeptMap_()[String(v[2]).trim()]||'';
-  if(role.scope==='dept' && !deptMatch_(role.approveDept, empDept)) return {ok:false, message:'อยู่นอกแผนกที่ดูแล'};
-  var who=whoName_(data.line_id), now=new Date().toLocaleString('th-TH');
-  if(status==='รอ Engineer'){
-    if(!(role.admin || (role.approveDept && deptMatch_(role.approveDept, empDept)))) return {ok:false, message:'ต้องเป็นหัวหน้าแผนก/แอดมิน'};
-    sh.getRange(row,20).setValue(who); sh.getRange(row,21).setValue(now); sh.getRange(row,19).setValue('รอ HR');
-    return {ok:true, status:'รอ HR'};
-  }
-  if(status==='รอ HR'){
-    if(!(role.admin||role.hr)) return {ok:false, message:'ต้องเป็น HR/แอดมิน'};
-    try{ applyRequest_(reqObj_(v)); }catch(e){ return {ok:false, message:'เขียนลง Job_Log ไม่สำเร็จ: '+e}; }
-    sh.getRange(row,22).setValue(who); sh.getRange(row,23).setValue(now); sh.getRange(row,19).setValue('อนุมัติแล้ว');
-    return {ok:true, status:'อนุมัติแล้ว'};
-  }
-  return {ok:false, message:'สถานะนี้อนุมัติไม่ได้ ('+status+')'};
+  var lock=LockService.getScriptLock();
+  try{ lock.waitLock(15000); }catch(e){ return {ok:false, message:'ระบบกำลังประมวลผลคำขออื่น กรุณาลองใหม่'}; }
+  try{
+    var sh=getEditReqSheet_(); var row=Number(data.row);
+    var v=sh.getRange(row,1,1,24).getValues()[0]; var status=String(v[18]);
+    var empDept=empDeptMap_()[String(v[2]).trim()]||'';
+    if(role.scope==='dept' && !deptMatch_(role.approveDept, empDept)) return {ok:false, message:'อยู่นอกแผนกที่ดูแล'};
+    var who=whoName_(data.line_id), now=new Date().toLocaleString('th-TH');
+    if(status==='รอ Engineer'){
+      if(!(role.admin || (role.approveDept && deptMatch_(role.approveDept, empDept)))) return {ok:false, message:'ต้องเป็นหัวหน้าแผนก/แอดมิน'};
+      sh.getRange(row,20).setValue(who); sh.getRange(row,21).setValue(now); sh.getRange(row,19).setValue('รอ HR'); SpreadsheetApp.flush();
+      return {ok:true, status:'รอ HR'};
+    }
+    if(status==='รอ HR'){
+      if(!(role.admin||role.hr)) return {ok:false, message:'ต้องเป็น HR/แอดมิน'};
+      sh.getRange(row,19).setValue('กำลังบันทึก'); SpreadsheetApp.flush();   // กันกดซ้ำระหว่างเขียน
+      try{ applyRequest_(reqObj_(v)); }catch(e){ sh.getRange(row,19).setValue('รอ HR'); return {ok:false, message:'เขียนลง Job_Log ไม่สำเร็จ: '+e}; }
+      sh.getRange(row,22).setValue(who); sh.getRange(row,23).setValue(now); sh.getRange(row,19).setValue('อนุมัติแล้ว'); SpreadsheetApp.flush();
+      return {ok:true, status:'อนุมัติแล้ว'};
+    }
+    return {ok:false, message:'สถานะนี้อนุมัติไม่ได้ ('+status+')'};
+  } finally { try{lock.releaseLock();}catch(e){} }
 }
 function rejectRequest(data){
   var role=empRoleByLineId_(data.line_id);
