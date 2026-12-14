@@ -1060,7 +1060,7 @@ function searchEmployees(data){
     var sh=SpreadsheetApp.openById(DATA_SHEET_ID).getSheetByName(EMP_LIST_SHEET);
     if(!sh) return {ok:true, emps:[]};
     var v=sh.getDataRange().getValues(), out=[], deptSet={};
-    for(var i=1;i<v.length && out.length<200;i++){
+    for(var i=1;i<v.length && out.length<1000;i++){
       var code=String(v[i][0]||'').trim(), name=String(v[i][1]||'').trim(), dep=String(v[i][9]||'').trim();
       if(!code || code==='รหัสพนักงาน') continue;
       if(role.scope==='dept' && !deptMatch_(role.approveDept, dep)) continue;
