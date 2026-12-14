@@ -1457,11 +1457,11 @@ function rqPicker(){
   for(var i=0;i<PROC_TREE.length;i++){ opts+='<option value="'+i+'">'+rqEsc(PROC_TREE[i].code+' · '+PROC_TREE[i].name)+'</option>'; }
   return rqFld('จ๊อบ (พิมพ์เพื่อค้นหา)','<input id="rq-jobq" type="text" autocomplete="off" oninput="rqJobInput()" placeholder="พิมพ์รหัส/ชื่อลูกค้า ≥ 2 ตัว" style="'+RQ_INP+'"><div id="rq-jobsug" style="border:1px solid #DDD;border-top:none;border-radius:0 0 9px 9px;max-height:170px;overflow:auto;display:none;"></div><input id="rq-job" type="hidden"><input id="rq-jobname" type="hidden">')
     +rqFld('แผนก / หมวดงาน','<select id="rq-dept" onchange="rqDeptChange()" style="'+RQ_INP+'">'+opts+'</select>')
-    +rqFld('Process (เลือกได้หลายอัน)','<div id="rq-procs" style="max-height:200px;overflow:auto;border:1px solid #EEE;border-radius:9px;padding:6px;margin-top:3px;color:#888;font-size:13px;">เลือกแผนกก่อน</div>');
+    +rqFld('Process (เลือกได้หลายอัน)','<div id="rq-procs" style="max-height:200px;overflow:auto;border:1px solid #EEE;border-radius:9px;padding:6px;margin-top:3px;color:#888;font-size:13px;">👆 เลือกแผนก/หมวดงานด้านบนก่อน แล้ว Process จะขึ้นให้ติ๊ก</div>');
 }
 function rqDeptChange(){
   var idx=(document.getElementById('rq-dept')||{}).value; var box=document.getElementById('rq-procs'); if(!box) return;
-  if(idx===''){ box.innerHTML='เลือกแผนกก่อน'; box.style.color='#888'; return; }
+  if(idx===''){ box.innerHTML='👆 เลือกแผนก/หมวดงานด้านบนก่อน แล้ว Process จะขึ้นให้ติ๊ก'; box.style.color='#888'; return; }
   var subs=(PROC_TREE[Number(idx)]||{}).subs||[]; var h='';
   for(var i=0;i<subs.length;i++){ var lbl=subs[i].th||subs[i].n; h+='<label style="display:flex;align-items:center;gap:8px;padding:6px 4px;font-size:13px;color:#1A1A1A;border-bottom:1px solid #F5F5F5;cursor:pointer;"><input type="checkbox" class="rq-proc-ck" value="'+rqEsc(lbl)+'"> '+rqEsc(lbl)+'</label>'; }
   box.innerHTML=h; box.style.color='#1A1A1A';
@@ -1559,8 +1559,12 @@ function renderEmpList(emps){
   box.innerHTML=h; _empList=emps;
 }
 var _empList=[];
+function backToEmpList(){ var q=document.getElementById('emp-q'); if(q)q.style.display='block'; var l=document.getElementById('empview-emps'); if(l)l.style.display='block'; var r=document.getElementById('empview-records'); if(r)r.innerHTML=''; try{window.scrollTo(0,0);}catch(e){} }
 function pickEmp(i){
   var e=_empList[i]; if(!e)return;
+  var q=document.getElementById('emp-q'); if(q)q.style.display='none';
+  var l=document.getElementById('empview-emps'); if(l)l.style.display='none';
+  try{window.scrollTo(0,0);}catch(e){}
   var rb=document.getElementById('empview-records'); rb.innerHTML='<div style="color:#888;padding:20px;text-align:center;">กำลังโหลด...</div>';
   apiPost({action:'MY_RECORDS', target_emp:e.code, line_id:LINE_UID}).then(function(res){
     if(!res||res.ok===false){ rb.innerHTML='<div style="color:#CC0000;padding:20px;text-align:center;">'+rqEsc((res&&res.message)||'โหลดไม่สำเร็จ')+'</div>'; return; }
@@ -1569,7 +1573,7 @@ function pickEmp(i){
 }
 function renderEmpRecords(records, e){
   var rb=document.getElementById('empview-records');
-  var head='<div style="font-weight:bold;color:#1A1A1A;margin:4px 2px 8px;">'+rqEsc(e.name)+' ('+rqEsc(e.code)+') — '+records.length+' รายการ</div>';
+  var head='<button onclick="backToEmpList()" style="background:#EEE;border:none;border-radius:9px;padding:9px 14px;font-size:13px;margin-bottom:10px;cursor:pointer;color:#1A1A1A;">‹ เลือกคนอื่น</button>'+'<div style="font-weight:bold;color:#1A1A1A;margin:4px 2px 8px;">'+rqEsc(e.name)+' ('+rqEsc(e.code)+') — '+records.length+' รายการ</div>';
   if(!records.length){ rb.innerHTML=head+'<div style="color:#888;padding:20px;text-align:center;">ยังไม่มีรายการในรอบนี้</div>'; return; }
   var rows='';
   for(var i=0;i<records.length;i++){ var r=records[i];
