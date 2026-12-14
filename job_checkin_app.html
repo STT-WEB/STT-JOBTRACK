@@ -325,7 +325,7 @@ body{background:#E8E8E8;display:flex;justify-content:center;align-items:flex-sta
     <div style="font-size:17px;font-weight:bold;">ข้อมูลพนักงาน</div>
   </div>
   <div style="padding:14px 16px;">
-    <input id="emp-q" type="text" oninput="empSearch()" placeholder="ค้นหาชื่อ / รหัสพนักงาน" style="width:100%;padding:11px;border:1px solid #DDD;border-radius:10px;font-size:14px;margin-bottom:12px;font-family:inherit;">
+    <input id="emp-q" type="text" oninput="renderEmpList()" placeholder="ค้นหาชื่อ / รหัสพนักงาน (หลังเลือกแผนก)" style="width:100%;padding:11px;border:1px solid #DDD;border-radius:10px;font-size:14px;margin-bottom:12px;font-family:inherit;">
     <div id="empview-emps"></div>
     <div id="empview-records" style="margin-top:14px;"></div>
   </div>
@@ -1667,15 +1667,17 @@ function empSetDept(v){ _empFilter=v; renderEmpList(); }
 function renderEmpList(){
   var box=document.getElementById('empview-emps'); if(!box) return;
   var ctrl='';
-  if(_empDepts.length>1){ var o='<option value="">ทุกแผนก</option>'; for(var d=0;d<_empDepts.length;d++){ o+='<option value="'+rqEsc(_empDepts[d])+'"'+(_empFilter===_empDepts[d]?' selected':'')+'>'+rqEsc(_empDepts[d])+'</option>'; } ctrl='<select onchange="empSetDept(this.value)" style="width:100%;padding:10px;border:1px solid #DDD;border-radius:10px;font-size:13px;margin-bottom:10px;font-family:inherit;">'+o+'</select>'; }
-  var emps=_empAll.filter(function(e){ return !_empFilter || e.dept===_empFilter; });
+  if(_empDepts.length){ var o='<option value="">— เลือกแผนก —</option>'; for(var d=0;d<_empDepts.length;d++){ o+='<option value="'+rqEsc(_empDepts[d])+'"'+(_empFilter===_empDepts[d]?' selected':'')+'>'+rqEsc(_empDepts[d])+'</option>'; } ctrl='<select onchange="empSetDept(this.value)" style="width:100%;padding:11px;border:1px solid #DDD;border-radius:10px;font-size:14px;margin-bottom:12px;font-family:inherit;">'+o+'</select>'; }
+  var q=((document.getElementById('emp-q')||{}).value||'').trim().toLowerCase();
+  if(!_empFilter){ _empList=[]; box.innerHTML=ctrl+'<div style="color:#888;padding:24px;text-align:center;">\U0001f446 เลือกแผนกก่อน เพื่อดูพนักงานในแผนกนั้น</div>'; return; }
+  var emps=_empAll.filter(function(e){ if(e.dept!==_empFilter) return false; if(q && String(e.name).toLowerCase().indexOf(q)<0 && String(e.code).toLowerCase().indexOf(q)<0) return false; return true; });
   _empList=emps;
-  if(!emps.length){ box.innerHTML=ctrl+'<div style="color:#888;padding:10px;">ไม่พบพนักงาน</div>'; return; }
+  if(!emps.length){ box.innerHTML=ctrl+'<div style="color:#888;padding:16px;text-align:center;">ไม่พบพนักงาน</div>'; return; }
   var h='';
   for(var i=0;i<emps.length;i++){ var e=emps[i];
     h+='<div onclick="pickEmp('+i+')" style="background:#fff;border:1px solid #EEE;border-radius:10px;padding:11px 13px;margin-bottom:8px;cursor:pointer;display:flex;justify-content:space-between;gap:8px;">'
-      +'<div><div style="font-weight:bold;color:#1A1A1A;font-size:14px;">'+rqEsc(e.name)+'</div><div style="font-size:12px;color:#888;">'+rqEsc(e.code)+' \u00b7 '+rqEsc(e.dept||'')+'</div></div>'
-      +'<div style="color:#0055CC;font-size:13px;align-self:center;white-space:nowrap;">ดู \u203a</div></div>';
+      +'<div><div style="font-weight:bold;color:#1A1A1A;font-size:14px;">'+rqEsc(e.name)+'</div><div style="font-size:12px;color:#888;">'+rqEsc(e.code)+' · '+rqEsc(e.dept||'')+'</div></div>'
+      +'<div style="color:#0055CC;font-size:13px;align-self:center;white-space:nowrap;">ดู ›</div></div>';
   }
   box.innerHTML=ctrl+h;
 }
@@ -1700,7 +1702,7 @@ function renderEmpRecords(records, e){
     +'<div id="empview-rt"></div>';
   rtShow(records||[], 'empview-rt', false);
 }
-var AP_ROLE=null, AP_ALL=[], AP_DEPTS=[], AP_FILTER='';
+var AP_ROLE=null, AP_ALL=[], AP_DEPTS=[], AP_FILTER='', AP_STATUS='pending';
 function backFromApprove(){ var a=document.getElementById('approve'); if(a)a.style.display='none'; var h=document.getElementById('home'); if(h)h.style.display='block'; }
 function goApprovals(){
   var h=document.getElementById('home'); if(h)h.style.display='none';
@@ -1714,12 +1716,21 @@ function goApprovals(){
 }
 function apTypeLabel(t){ return t==='add'?'เพิ่มรายการที่ลืม':(t==='edit'?'แก้เวลา':(t==='fix'?'แก้จ๊อบ/Process':t)); }
 function apSetDept(v){ AP_FILTER=v; renderApprovals(); }
+function apSetStatus(k){ AP_STATUS=k; renderApprovals(); }
+function apSeg(k,label){ var on=AP_STATUS===k; return '<button onclick="apSetStatus(\''+k+'\')" style="flex:1;padding:9px;border-radius:9px;border:1px solid '+(on?'#CC0000':'#DDD')+';background:'+(on?'#CC0000':'#fff')+';color:'+(on?'#fff':'#555')+';font-size:13px;font-weight:'+(on?'bold':'normal')+';cursor:pointer;font-family:inherit;">'+label+'</button>'; }
 function renderApprovals(){
   var list=document.getElementById('approve-list'); var role=AP_ROLE||{};
+  var sctrl='<div style="display:flex;gap:6px;margin-bottom:12px;">'+apSeg('pending','รออนุมัติ')+apSeg('done','อนุมัติแล้ว')+apSeg('rej','ปฏิเสธ')+'</div>';
   var ctrl='';
   if(AP_DEPTS.length>1){ var o='<option value="">ทุกแผนก</option>'; for(var d=0;d<AP_DEPTS.length;d++){ o+='<option value="'+rqEsc(AP_DEPTS[d])+'"'+(AP_FILTER===AP_DEPTS[d]?' selected':'')+'>'+rqEsc(AP_DEPTS[d])+'</option>'; } ctrl='<select onchange="apSetDept(this.value)" style="width:100%;padding:10px;border:1px solid #DDD;border-radius:10px;font-size:13px;margin-bottom:12px;font-family:inherit;">'+o+'</select>'; }
-  var reqs=AP_ALL.filter(function(r){ return !AP_FILTER || r.emp_dept===AP_FILTER; });
-  if(!reqs.length){ list.innerHTML=ctrl+'<div style="text-align:center;color:#888;padding:30px;">ยังไม่มีคำขอ</div>'; return; }
+  var reqs=AP_ALL.filter(function(r){
+    if(AP_FILTER && r.emp_dept!==AP_FILTER) return false;
+    if(AP_STATUS==='pending') return r.status==='รอ Engineer'||r.status==='รอ HR';
+    if(AP_STATUS==='done') return r.status==='อนุมัติแล้ว';
+    if(AP_STATUS==='rej') return r.status==='ปฏิเสธ';
+    return true;
+  });
+  if(!reqs.length){ list.innerHTML=sctrl+ctrl+'<div style="text-align:center;color:#888;padding:30px;">ไม่มีรายการ</div>'; return; }
   var h='';
   for(var i=0;i<reqs.length;i++){ var r=reqs[i];
     var stC='#888', stB='#F0F0F0';
@@ -1744,7 +1755,7 @@ function renderApprovals(){
       +((btns||rejBtn)?('<div style="display:flex;gap:8px;margin-top:8px;">'+btns+rejBtn+'</div>'):'')
       +'</div>';
   }
-  list.innerHTML=ctrl+h;
+  list.innerHTML=sctrl+ctrl+h;
 }
 function apApprove(row){
   apiPost({action:'APPROVE_REQUEST', row:row, line_id:LINE_UID}).then(function(res){
