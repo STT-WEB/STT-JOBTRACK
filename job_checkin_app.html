@@ -1624,7 +1624,8 @@ function rtRender(){
     for(var m=0;m<arr.length;m++){ var r=arr[m];
       var open=(!r.time_out||r.time_out==='—'||r.time_out===''); var stC=open?'#B85C00':'#00872A', stT=open?'⚠ ค้าง':'เสร็จ';
       cards+='<div style="background:#fff;border:1px solid #EEE;border-radius:12px;padding:12px;margin-bottom:10px;box-shadow:0 1px 4px rgba(0,0,0,.05);">'
-        +'<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:5px;"><span style="font-weight:bold;color:#1A1A1A;font-size:14px;">'+rqEsc(r.job_id)+'</span><span style="font-size:12px;color:'+stC+';font-weight:bold;">'+stT+'</span></div>'
+        +'<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:3px;"><span style="font-weight:bold;color:#1A1A1A;font-size:14px;">'+rqEsc(r.job_id)+'</span><span style="font-size:12px;color:'+stC+';font-weight:bold;">'+stT+'</span></div>'
+        +(r.job_name?('<div style="font-size:13px;color:#1A1A1A;margin-bottom:5px;">'+rqEsc(r.job_name)+'</div>'):'')
         +'<div style="font-size:12px;color:#777;margin-bottom:5px;">📅 '+rqEsc(r.date)+' · แผนก '+rqEsc(r.proc_main||'-')+'</div>'
         +'<div style="font-size:13px;color:#333;margin-bottom:7px;"><b>Process:</b> '+rqEsc(r.process||'-')+'</div>'
         +'<div style="display:flex;gap:20px;font-size:14px;color:#1A1A1A;"><span>เข้า <b>'+rqEsc(r.time_in||'—')+'</b></span><span>ออก <b>'+rqEsc(r.time_out||'—')+'</b></span></div>'
@@ -1641,7 +1642,7 @@ function rtRender(){
     var open=(!r.time_out||r.time_out==='—'||r.time_out===''); var stC=open?'#B85C00':'#00872A', stT=open?'⚠ ค้าง':'เสร็จ';
     rows+='<tr style="border-bottom:1px solid #EEE;">'
       +'<td style="padding:8px 10px;white-space:nowrap;">'+rqEsc(r.date)+'</td>'
-      +'<td style="padding:8px 10px;white-space:nowrap;font-weight:bold;">'+rqEsc(r.job_id)+'</td>'
+      +'<td style="padding:8px 10px;min-width:140px;"><div style="font-weight:bold;white-space:nowrap;">'+rqEsc(r.job_id)+'</div>'+(r.job_name?('<div style="font-size:12px;color:#777;">'+rqEsc(r.job_name)+'</div>'):'')+'</td>'
       +'<td style="padding:8px 10px;white-space:nowrap;">'+rqEsc(r.proc_main||'-')+'</td>'
       +'<td style="padding:8px 10px;min-width:160px;">'+rqEsc(r.process||'-')+'</td>'
       +'<td style="padding:8px 10px;text-align:center;white-space:nowrap;">'+rqEsc(r.time_in||'—')+'</td>'
