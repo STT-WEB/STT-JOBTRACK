@@ -1913,9 +1913,14 @@ function initUser() {
 }
 
 function loginWithLine() {
-  try { sessionStorage.setItem('jobtrack_return', window.location.href); } catch(e) {}
-  const state = Math.random().toString(36).substring(2);
-  try { sessionStorage.setItem('line_state', state); } catch(e) {}
+  var ret = window.location.href;
+  try { sessionStorage.setItem('jobtrack_return', ret); } catch(e) {}
+  var rnd = Math.random().toString(36).substring(2);
+  try { sessionStorage.setItem('line_state', rnd); } catch(e) {}
+  // ฝัง return URL ไว้ใน state ด้วย เพื่อให้รอดข้ามเบราว์เซอร์
+  // (ตอน LINE เด้งไปเปิดในแอป LINE มันเป็นคนละ browser context → sessionStorage หาย)
+  var state = rnd;
+  try { state = rnd + '~' + btoa(encodeURIComponent(ret)); } catch(e) {}
   const params = new URLSearchParams({
     response_type: 'code',
     client_id:     LINE_CHANNEL_ID,
