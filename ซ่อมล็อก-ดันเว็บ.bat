@@ -13,6 +13,7 @@ echo    lock cleared.
 echo.
 echo [1] Copy web file (src -^> root) ...
 copy /Y "src\job_checkin_app.html" "job_checkin_app.html" >nul
+copy /Y "src\callback.html" "callback.html" >nul
 echo.
 echo [2] Commit ...
 git add -A

@@ -12,6 +12,7 @@ echo.
 
 echo [2/3] Copy web file (src -^> repo root) ...
 copy /Y "src\job_checkin_app.html" "job_checkin_app.html" >nul
+copy /Y "src\callback.html" "callback.html" >nul
 if errorlevel 1 goto COPYFAIL
 echo.
 

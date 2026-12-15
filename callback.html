@@ -83,6 +83,16 @@ async function handleCallback() {
       // ถ้ายังไม่ได้ผูกรหัสพนักงาน → ไปหน้า Register ก่อน
       var returnUrl = 'https://stt-web.github.io/STT-JOBTRACK/job_checkin_app.html';
       try { returnUrl = sessionStorage.getItem('jobtrack_return') || returnUrl; sessionStorage.removeItem('jobtrack_return'); } catch(e) {}
+      // ถ้า state มี return URL ฝังมา (รอดข้ามเบราว์เซอร์ตอน LINE เปิดในแอป) ให้ใช้อันนี้ก่อน
+      try {
+        if (state && state.indexOf('~') >= 0) {
+          var _enc = state.substring(state.indexOf('~') + 1);
+          if (_enc) {
+            var _u = decodeURIComponent(atob(_enc));
+            if (_u && _u.indexOf('job_checkin_app.html') >= 0) returnUrl = _u;
+          }
+        }
+      } catch(e) {}
 
       if (result.needRegister || !result.empId) {
         // ส่งไปหน้า Register พร้อม return URL
@@ -116,6 +126,15 @@ async function handleCallback() {
       setTimeout(function() {
         var returnUrl = 'https://stt-web.github.io/STT-JOBTRACK/job_checkin_app.html';
         try { returnUrl = sessionStorage.getItem('jobtrack_return') || returnUrl; } catch(e) {}
+        try {
+          if (state && state.indexOf('~') >= 0) {
+            var _enc = state.substring(state.indexOf('~') + 1);
+            if (_enc) {
+              var _u = decodeURIComponent(atob(_enc));
+              if (_u && _u.indexOf('job_checkin_app.html') >= 0) returnUrl = _u;
+            }
+          }
+        } catch(e) {}
         window.location.href = returnUrl;
       }, 1500);
     } else {

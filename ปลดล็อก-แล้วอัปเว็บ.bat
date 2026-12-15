@@ -13,6 +13,7 @@ git pull --no-edit
 echo.
 echo [2/3] Copy web file (src -^> root) ...
 copy /Y "src\job_checkin_app.html" "job_checkin_app.html" >nul
+copy /Y "src\callback.html" "callback.html" >nul
 echo.
 echo [3/3] Commit + Push to GitHub Pages ...
 git add -A
