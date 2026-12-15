@@ -911,13 +911,15 @@ function getMyRecords(data){
     prev.sort(function(a,b){ return b.getName().localeCompare(a.getName()); });
     if(prev.length) sheets.push(prev[0]);
     var out=[];
+    var _jarr=getJobsCached_(), _jmap={}; for(var _k=0;_k<_jarr.length;_k++) _jmap[String(_jarr[_k][0]).trim()]=_jarr[_k][1];
     for(var si=0; si<sheets.length && out.length<60; si++){
       var sh=sheets[si], v=sh.getDataRange().getValues();
       for(var i=v.length-1; i>=1 && out.length<60; i--){
         var r=v[i];
         if(String(r[COL.EMP_ID]).trim()!==emp) continue;
+        var _jc=String(r[COL.JOB_ID]).trim(), _jn=String(r[COL.JOB_NAME]).trim(); if(!_jn) _jn=_jmap[_jc]||'';
         out.push({ sheet:sh.getName(), row:i+1, date:String(r[COL.DATE]),
-          job_id:String(r[COL.JOB_ID]), job_name:String(r[COL.JOB_NAME]), proc_main:String(r[COL.PROC_MAIN]), process:String(r[COL.PROC_SUB]),
+          job_id:_jc, job_name:_jn, proc_main:String(r[COL.PROC_MAIN]), process:String(r[COL.PROC_SUB]),
           time_in:timeToString(r[COL.TIME_IN]), time_out:timeToString(r[COL.TIME_OUT]),
           status:String(r[COL.STATUS]), hours:String(r[COL.HOURS]), session:String(r[COL.SESSION]) });
       }
