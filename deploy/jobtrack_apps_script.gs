@@ -1063,9 +1063,10 @@ function searchEmployees(data){
     for(var i=1;i<v.length && out.length<1000;i++){
       var code=String(v[i][0]||'').trim(), name=String(v[i][1]||'').trim(), dep=String(v[i][9]||'').trim();
       if(!code || code==='รหัสพนักงาน') continue;
+      var _stx=String(v[i][15]||'').toLowerCase(); if(_stx.indexOf('ลาออก')>=0||_stx.indexOf('inactive')>=0||_stx.indexOf('in active')>=0||_stx.indexOf('resign')>=0) continue;  // เฉพาะ Active
       if(role.scope==='dept' && !deptMatch_(role.approveDept, dep)) continue;
       if(dep) deptSet[dep]=1;
-      if(!q || code.toLowerCase().indexOf(q)>=0 || name.toLowerCase().indexOf(q)>=0) out.push({code:code, name:name, dept:dep});
+      if(!q || code.toLowerCase().indexOf(q)>=0 || name.toLowerCase().indexOf(q)>=0) out.push({code:code, name:name, dept:dep, sub:String(v[i][2]||'').trim(), status:String(v[i][15]||'').trim()});
     }
     return {ok:true, emps:out, role:role, depts:Object.keys(deptSet).sort()};
   }catch(e){ return {ok:false, message:String(e)}; }
