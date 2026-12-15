@@ -516,7 +516,6 @@ function appendRowSafe_(sheet, row) {
 // ============================================================
 function doCheckIn(data) {
   var _now=(data.queued&&data.client_time)?new Date(Number(data.client_time)):new Date();   // ★ offline: ใช้เวลาจริงตอนสแกน
-  if(data.queued&&data.client_uid){ var _dup=findByUid_(data.client_uid); if(_dup) return {ok:true,action:'CHECK_IN',dup:true,time_in:_dup.time_in,date:_dup.date}; }  // ★ กันบันทึกซ้ำตอน sync
   // ตรวจงานค้างก่อนเข้าล็อก — ข้ามถ้า force (อนุมัติย้อนหลัง)
   if(!data.force){
     var status=checkOpenJob(data.emp_id);
@@ -548,9 +547,10 @@ function doCheckIn(data) {
   try{ _lock.waitLock(12000); }catch(e){ return {ok:false,code:'BUSY',message:'ระบบกำลังบันทึกของคนอื่นอยู่ กรุณากดสแกนอีกครั้งใน 5 วินาที'}; }
   var lastRow;
   try{
+    if(data.queued&&data.client_uid){ var _dup=findByUid_(data.client_uid); if(_dup) return {ok:true,action:'CHECK_IN',dup:true,time_in:_dup.time_in,date:_dup.date}; }  // ★ กันซ้ำแบบ atomic (อยู่ในล็อก)
     lastRow=appendRowSafe_(sheet,row);
     colorStatus(sheet,lastRow,'Check In');
-    SpreadsheetApp.flush();   // ต้อง commit ก่อนปล่อยล็อก ไม่งั้นคิวถัดไปมองไม่เห็นแถวนี้
+    SpreadsheetApp.flush();   // ต้อง commit ก่อนปล่อยล็อก
   }finally{ try{_lock.releaseLock();}catch(e){} }
 
   /* หน้าจอพนักงานยังโชว์เวลาที่ปัดเหมือนเดิม จะได้ไม่งงว่าทำไมไม่ใช่ 08:00
